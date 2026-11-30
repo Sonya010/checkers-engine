@@ -1,3 +1,4 @@
+import { MAX_SQUARE_COUNT } from './board.js';
 import { Color, Piece, Square } from './types.js';
 
 class SplitMix64 {
@@ -16,16 +17,22 @@ class SplitMix64 {
   }
 }
 
-export interface ZobristTable {
-  readonly pieceKeys: readonly (readonly bigint[])[];
-  readonly blackTurnKey: bigint;
-  getPieceKey(sq: Square, piece: Piece): bigint;
-}
-
 const PIECE_INDEX_WHITE_MAN = 0;
 const PIECE_INDEX_WHITE_KING = 1;
 const PIECE_INDEX_BLACK_MAN = 2;
 const PIECE_INDEX_BLACK_KING = 3;
+const PIECE_KIND_COUNT = 4;
+
+export const SEARCH_CLOCK_CAP = 20;
+const CLOCK_BUCKET_COUNT = SEARCH_CLOCK_CAP + 2;
+
+export interface ZobristTable {
+  readonly pieceKeys: readonly (readonly bigint[])[];
+  readonly blackTurnKey: bigint;
+  getPieceKey(sq: Square, piece: Piece): bigint;
+  getKingClockKey(bucket: number): bigint;
+  getEndgameClockKey(bucket: number): bigint;
+}
 
 function pieceToIndex(piece: Piece): number {
   if (piece.color === 'white') {
@@ -37,30 +44,51 @@ function pieceToIndex(piece: Piece): number {
 class ZobristTableImpl implements ZobristTable {
   readonly pieceKeys: readonly (readonly bigint[])[];
   readonly blackTurnKey: bigint;
+  private readonly kingClockKeys: readonly bigint[];
+  private readonly endgameClockKeys: readonly bigint[];
 
-  constructor(maxSquares: number = 50) {
+  constructor(maxSquares: number = MAX_SQUARE_COUNT) {
     const rng = new SplitMix64(0xfeedfacecafebaben);
-    const keys: bigint[][] = [];
+    const keys: (readonly bigint[])[] = [];
 
     for (let sq = 0; sq < maxSquares; sq++) {
       const sqKeys: bigint[] = [];
-      for (let p = 0; p < 4; p++) {
+      for (let p = 0; p < PIECE_KIND_COUNT; p++) {
         sqKeys.push(rng.next());
       }
-      keys.push(Object.freeze(sqKeys) as bigint[]);
+      keys.push(Object.freeze(sqKeys));
+    }
+
+    const kingKeys: bigint[] = [];
+    const endgameKeys: bigint[] = [];
+    for (let b = 0; b < CLOCK_BUCKET_COUNT; b++) {
+      kingKeys.push(rng.next());
+      endgameKeys.push(rng.next());
     }
 
     this.pieceKeys = Object.freeze(keys);
     this.blackTurnKey = rng.next();
+    this.kingClockKeys = Object.freeze(kingKeys);
+    this.endgameClockKeys = Object.freeze(endgameKeys);
   }
 
   getPieceKey(sq: Square, piece: Piece): bigint {
     const pIdx = pieceToIndex(piece);
     return this.pieceKeys[sq][pIdx];
   }
+
+  getKingClockKey(bucket: number): bigint {
+    return this.kingClockKeys[bucket];
+  }
+
+  getEndgameClockKey(bucket: number): bigint {
+    return this.endgameClockKeys[bucket];
+  }
 }
 
-export const defaultZobristTable: ZobristTable = new ZobristTableImpl(50);
+export const defaultZobristTable: ZobristTable = new ZobristTableImpl(
+  MAX_SQUARE_COUNT,
+);
 
 export function computePositionKey(
   pieces: readonly (Piece | null)[],
@@ -80,3 +108,27 @@ export function computePositionKey(
   return key;
 }
 
+export function clockDistanceBucket(remainingHalfMoves: number | null): number {
+  if (remainingHalfMoves === null) {
+    return SEARCH_CLOCK_CAP + 1;
+  }
+  if (remainingHalfMoves <= 0) {
+    return 0;
+  }
+  return Math.min(remainingHalfMoves, SEARCH_CLOCK_CAP);
+}
+
+export function computeSearchKey(
+  repetitionKey: bigint,
+  kingRemainingHalfMoves: number,
+  endgameRemainingHalfMoves: number | null,
+  table: ZobristTable = defaultZobristTable,
+): bigint {
+  const kingBucket = clockDistanceBucket(kingRemainingHalfMoves);
+  const endgameBucket = clockDistanceBucket(endgameRemainingHalfMoves);
+  return (
+    repetitionKey ^
+    table.getKingClockKey(kingBucket) ^
+    table.getEndgameClockKey(endgameBucket)
+  );
+}
