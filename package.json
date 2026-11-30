@@ -7,8 +7,11 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc",
+    "typecheck": "tsc -p tsconfig.test.json",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "test:mutate": "stryker run",
     "start": "tsx src/cli/index.ts"
   },
   "keywords": [
@@ -19,11 +22,13 @@
   "author": "Sofiia Kozachenko",
   "license": "ISC",
   "devDependencies": {
+    "@stryker-mutator/core": "10.1.1",
+    "@stryker-mutator/vitest-runner": "10.1.1",
     "@types/node": "^22.13.0",
+    "@vitest/coverage-v8": "3.2.7",
     "fast-check": "^3.23.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3",
     "vitest": "^3.0.5"
   }
 }
-
