@@ -4,7 +4,20 @@ import { Color, Move, Piece, PieceKind, Rules, Square } from './types.js';
 interface CaptureStep {
   readonly victimSq: Square;
   readonly landingSquares: readonly Square[];
-  readonly dir: number;
+}
+
+function freezeMove(
+  from: Square,
+  path: readonly Square[],
+  captured: readonly Square[],
+  promotes: boolean,
+): Move {
+  return Object.freeze({
+    from,
+    path: Object.freeze([...path]),
+    captured: Object.freeze([...captured]),
+    promotes,
+  });
 }
 
 export class MoveGenerator {
@@ -19,15 +32,15 @@ export class MoveGenerator {
   generateLegalMoves(
     pieces: readonly (Piece | null)[],
     turn: Color,
-  ): Move[] {
+  ): readonly Move[] {
     const captures = this.generateAllCaptures(pieces, turn);
     if (captures.length > 0) {
-      return this.filterCapturesByRule(captures);
+      return Object.freeze(this.filterCapturesByRule(captures));
     }
-    return this.generateQuietMoves(pieces, turn);
+    return Object.freeze(this.generateQuietMoves(pieces, turn));
   }
 
-  generateAllCaptures(
+  private generateAllCaptures(
     pieces: readonly (Piece | null)[],
     turn: Color,
   ): Move[] {
@@ -36,22 +49,19 @@ export class MoveGenerator {
     for (let sq = 0; sq < this.geometry.squareCount; sq++) {
       const piece = pieces[sq];
       if (piece !== null && piece.color === turn) {
-        const pieceCaptures = this.generatePieceCaptures(pieces, sq, piece);
-        for (let i = 0; i < pieceCaptures.length; i++) {
-          allCaptures.push(pieceCaptures[i]);
-        }
+        this.generatePieceCaptures(pieces, sq, piece, allCaptures);
       }
     }
 
     return allCaptures;
   }
 
-  generatePieceCaptures(
+  private generatePieceCaptures(
     pieces: readonly (Piece | null)[],
     originSq: Square,
     piece: Piece,
-  ): Move[] {
-    const results: Move[] = [];
+    results: Move[],
+  ): void {
     const capturedSet = new Set<Square>();
 
     this.searchCapturesRecursive(
@@ -66,8 +76,6 @@ export class MoveGenerator {
       capturedSet,
       results,
     );
-
-    return results;
   }
 
   private searchCapturesRecursive(
@@ -81,7 +89,7 @@ export class MoveGenerator {
     capturedSoFar: Square[],
     capturedSet: Set<Square>,
     results: Move[],
-  ): boolean {
+  ): void {
     const steps =
       currentKind === 'king' && this.rules.kingsFly
         ? this.findFlyingKingCaptureSteps(
@@ -107,18 +115,12 @@ export class MoveGenerator {
           (currentKind === 'man' &&
             this.geometry.isPromotionSquare(currentSq, color));
 
-        results.push({
-          from: originSq,
-          path: [...pathSoFar],
-          captured: [...capturedSoFar],
-          promotes: finalPromotes,
-        });
-        return true;
+        results.push(
+          freezeMove(originSq, pathSoFar, capturedSoFar, finalPromotes),
+        );
       }
-      return false;
+      return;
     }
-
-    let foundAnyBranch = false;
 
     for (let s = 0; s < steps.length; s++) {
       const step = steps[s];
@@ -161,17 +163,17 @@ export class MoveGenerator {
           for (let c = 0; c < continuations.length; c++) {
             results.push(continuations[c]);
           }
-          foundAnyBranch = true;
         } else {
           for (let t = 0; t < terminalLandings.length; t++) {
             const landSq = terminalLandings[t];
-            results.push({
-              from: originSq,
-              path: [...pathSoFar, landSq],
-              captured: [...capturedSoFar],
-              promotes: promotedAlready,
-            });
-            foundAnyBranch = true;
+            results.push(
+              freezeMove(
+                originSq,
+                [...pathSoFar, landSq],
+                capturedSoFar,
+                promotedAlready,
+              ),
+            );
           }
         }
       } else {
@@ -186,13 +188,7 @@ export class MoveGenerator {
           const promoRule = this.rules.promotionDuringCapture;
 
           if (promoRule === 'ends-move') {
-            results.push({
-              from: originSq,
-              path: [...pathSoFar],
-              captured: [...capturedSoFar],
-              promotes: true,
-            });
-            foundAnyBranch = true;
+            results.push(freezeMove(originSq, pathSoFar, capturedSoFar, true));
           } else if (promoRule === 'continue-as-king') {
             this.searchCapturesRecursive(
               pieces,
@@ -206,9 +202,7 @@ export class MoveGenerator {
               capturedSet,
               results,
             );
-            foundAnyBranch = true;
-          } else if (promoRule === 'stay-man-if-continues') {
-            const subResults: Move[] = [];
+          } else {
             this.searchCapturesRecursive(
               pieces,
               originSq,
@@ -219,12 +213,8 @@ export class MoveGenerator {
               pathSoFar,
               capturedSoFar,
               capturedSet,
-              subResults,
+              results,
             );
-            for (let sr = 0; sr < subResults.length; sr++) {
-              results.push(subResults[sr]);
-            }
-            foundAnyBranch = true;
           }
         } else {
           this.searchCapturesRecursive(
@@ -239,7 +229,6 @@ export class MoveGenerator {
             capturedSet,
             results,
           );
-          foundAnyBranch = true;
         }
 
         pathSoFar.pop();
@@ -248,8 +237,6 @@ export class MoveGenerator {
       capturedSoFar.pop();
       capturedSet.delete(step.victimSq);
     }
-
-    return foundAnyBranch;
   }
 
   private searchKingContinuation(
@@ -304,15 +291,14 @@ export class MoveGenerator {
 
     const steps: CaptureStep[] = [];
 
-    for (let i = 0; i < dirs.length; i++) {
-      const dir = dirs[i];
+    for (const dir of dirs) {
       const midSq = this.geometry.neighbors[currentSq][dir];
-      if (midSq === -1) {
+      if (midSq === null) {
         continue;
       }
 
       const landSq = this.geometry.neighbors[midSq][dir];
-      if (landSq === -1) {
+      if (landSq === null) {
         continue;
       }
 
@@ -320,19 +306,18 @@ export class MoveGenerator {
         continue;
       }
 
-      const midPiece = midSq === originSq ? null : pieces[midSq];
+      const midPiece = pieces[midSq];
       if (midPiece === null || midPiece.color === color) {
         continue;
       }
 
-      if (!this.isSquareEmptyDuringMove(pieces, originSq, landSq, capturedSet)) {
+      if (!this.isSquareEmptyDuringMove(pieces, originSq, landSq)) {
         continue;
       }
 
       steps.push({
         victimSq: midSq,
         landingSquares: [landSq],
-        dir,
       });
     }
 
@@ -348,28 +333,23 @@ export class MoveGenerator {
   ): CaptureStep[] {
     const steps: CaptureStep[] = [];
 
-    for (let dir = 0; dir < 4; dir++) {
+    for (const dir of ALL_DIRECTIONS) {
       const ray = this.geometry.rays[currentSq][dir];
-      let victimSq: Square | -1 = -1;
+      let victimSq: Square | null = null;
       const landingSquares: Square[] = [];
 
       for (let r = 0; r < ray.length; r++) {
         const sq = ray[r];
-        const isEmpty = this.isSquareEmptyDuringMove(
-          pieces,
-          originSq,
-          sq,
-          capturedSet,
-        );
+        const isEmpty = this.isSquareEmptyDuringMove(pieces, originSq, sq);
 
-        if (victimSq === -1) {
+        if (victimSq === null) {
           if (isEmpty) {
             continue;
           }
           if (capturedSet.has(sq)) {
             break;
           }
-          const occupant = sq === originSq ? null : pieces[sq];
+          const occupant = pieces[sq];
           if (occupant !== null && occupant.color !== color) {
             victimSq = sq;
           } else {
@@ -384,11 +364,10 @@ export class MoveGenerator {
         }
       }
 
-      if (victimSq !== -1 && landingSquares.length > 0) {
+      if (victimSq !== null && landingSquares.length > 0) {
         steps.push({
           victimSq,
           landingSquares,
-          dir,
         });
       }
     }
@@ -400,15 +379,8 @@ export class MoveGenerator {
     pieces: readonly (Piece | null)[],
     originSq: Square,
     sq: Square,
-    capturedSet: Set<Square>,
   ): boolean {
-    if (capturedSet.has(sq)) {
-      return false;
-    }
-    if (sq === originSq) {
-      return true;
-    }
-    return pieces[sq] === null;
+    return sq === originSq || pieces[sq] === null;
   }
 
   private filterCapturesByRule(captures: Move[]): Move[] {
@@ -424,7 +396,7 @@ export class MoveGenerator {
     return captures;
   }
 
-  generateQuietMoves(
+  private generateQuietMoves(
     pieces: readonly (Piece | null)[],
     turn: Color,
   ): Move[] {
@@ -438,48 +410,30 @@ export class MoveGenerator {
 
       if (piece.kind === 'man') {
         const forwardDirs = this.geometry.forwardDirections(turn);
-        for (let i = 0; i < forwardDirs.length; i++) {
-          const dir = forwardDirs[i];
+        for (const dir of forwardDirs) {
           const targetSq = this.geometry.neighbors[sq][dir];
-          if (targetSq !== -1 && pieces[targetSq] === null) {
+          if (targetSq !== null && pieces[targetSq] === null) {
             const promotes = this.geometry.isPromotionSquare(targetSq, turn);
-            moves.push({
-              from: sq,
-              path: [targetSq],
-              captured: [],
-              promotes,
-            });
+            moves.push(freezeMove(sq, [targetSq], [], promotes));
+          }
+        }
+      } else if (this.rules.kingsFly) {
+        for (const dir of ALL_DIRECTIONS) {
+          const ray = this.geometry.rays[sq][dir];
+          for (let r = 0; r < ray.length; r++) {
+            const targetSq = ray[r];
+            if (pieces[targetSq] === null) {
+              moves.push(freezeMove(sq, [targetSq], [], false));
+            } else {
+              break;
+            }
           }
         }
       } else {
-        if (this.rules.kingsFly) {
-          for (let dir = 0; dir < 4; dir++) {
-            const ray = this.geometry.rays[sq][dir];
-            for (let r = 0; r < ray.length; r++) {
-              const targetSq = ray[r];
-              if (pieces[targetSq] === null) {
-                moves.push({
-                  from: sq,
-                  path: [targetSq],
-                  captured: [],
-                  promotes: false,
-                });
-              } else {
-                break;
-              }
-            }
-          }
-        } else {
-          for (let dir = 0; dir < 4; dir++) {
-            const targetSq = this.geometry.neighbors[sq][dir];
-            if (targetSq !== -1 && pieces[targetSq] === null) {
-              moves.push({
-                from: sq,
-                path: [targetSq],
-                captured: [],
-                promotes: false,
-              });
-            }
+        for (const dir of ALL_DIRECTIONS) {
+          const targetSq = this.geometry.neighbors[sq][dir];
+          if (targetSq !== null && pieces[targetSq] === null) {
+            moves.push(freezeMove(sq, [targetSq], [], false));
           }
         }
       }
@@ -508,4 +462,3 @@ export function movesEqual(a: Move, b: Move): boolean {
   }
   return true;
 }
-
