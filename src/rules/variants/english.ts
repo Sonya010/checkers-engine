@@ -9,7 +9,7 @@ export const englishRules: Rules = Object.freeze({
   captureChoice: 'any',
   promotionDuringCapture: 'ends-move',
   draw: Object.freeze({
-    repetitionCount: 3,
+    occurrencesForDraw: 3,
     kingMovesWithoutCaptureLimit: 40,
     endgame: Object.freeze({
       enabled: false,

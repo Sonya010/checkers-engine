@@ -9,12 +9,13 @@ export const ukrainianRules: Rules = Object.freeze({
   captureChoice: 'any',
   promotionDuringCapture: 'continue-as-king',
   draw: Object.freeze({
-    repetitionCount: 3,
+    occurrencesForDraw: 3,
     kingMovesWithoutCaptureLimit: 15,
     endgame: Object.freeze({
       enabled: true,
-      singleKingVsOneKingLimit: 15,
+      singleKingVsOneKingLimit: 5,
       singleKingVsTwoOrFewerLimit: 5,
+      singleKingVsThreeLimit: 15,
     }),
   }),
 });
