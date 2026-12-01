@@ -1,16 +1,20 @@
 import { describe, expect, it } from 'vitest';
+import { formatMove } from '../../../src/notation/move-notation.js';
 import { BoardBuilder } from '../../../src/rules/board-builder.js';
 import { createInitialPosition } from '../../../src/rules/position.js';
 import { englishRules, ukrainianRules } from '../../../src/rules/variants/index.js';
+import { sq } from '../../helpers/sq.js';
 
 describe('MoveGenerator quiet moves', () => {
-  it('generates exactly 7 legal opening moves in Ukrainian and English initial positions', () => {
+  it('generates 7 opening quiet moves for white in Ukrainian draughts', () => {
     const uaPos = createInitialPosition(ukrainianRules);
     expect(uaPos.turn).toBe('white');
     const uaMoves = uaPos.legalMoves();
     expect(uaMoves).toHaveLength(7);
     expect(uaMoves.every((m) => m.captured.length === 0)).toBe(true);
+  });
 
+  it('generates 7 opening quiet moves for black in English draughts', () => {
     const enPos = createInitialPosition(englishRules);
     expect(enPos.turn).toBe('black');
     const enMoves = enPos.legalMoves();
@@ -18,40 +22,76 @@ describe('MoveGenerator quiet moves', () => {
     expect(enMoves.every((m) => m.captured.length === 0)).toBe(true);
   });
 
-  it('blocks quiet moves when target squares are occupied by friendly or enemy pieces', () => {
+  it('blocks quiet moves when adjacent squares are occupied by friendly or enemy pieces', () => {
     const pos = new BoardBuilder(ukrainianRules)
       .turn('white')
-      .whiteMan(21)
-      .whiteMan(16)
-      .blackMan(18)
+      .whiteMan(sq('c3'), sq('b4'))
+      .blackMan(sq('f4'))
       .build();
 
-    const movesFrom21 = pos.legalMoves().filter((m) => m.from === 21);
-    expect(movesFrom21).toHaveLength(1);
-    expect(movesFrom21[0].path).toEqual([17]);
+    const movesFromC3 = pos
+      .legalMoves()
+      .filter((m) => m.from === sq('c3'))
+      .map((m) => formatMove(m, ukrainianRules));
+    expect(movesFromC3).toEqual(['c3-d4']);
   });
 
-  it('generates long diagonal slides for flying kings in Ukrainian rules', () => {
+  it('generates long diagonal slides for flying kings and stops before blocking pieces', () => {
     const pos = new BoardBuilder(ukrainianRules)
       .turn('white')
-      .whiteKing(17)
-      .blackMan(3)
+      .whiteKing(sq('d4'))
+      .whiteMan(sq('f6'))
+      .blackMan(sq('h8'))
       .build();
 
-    const kingMoves = pos.legalMoves().filter((m) => m.from === 17);
-    const destinations = kingMoves.map((m) => m.path[0]).sort((a, b) => a - b);
-    expect(destinations).toEqual([4, 7, 8, 10, 13, 14, 21, 22, 24, 26, 28, 31]);
+    const kingMoves = pos
+      .legalMoves()
+      .filter((m) => m.from === sq('d4'))
+      .map((m) => formatMove(m, ukrainianRules))
+      .sort();
+
+    expect(kingMoves).toEqual([
+      'd4-a1',
+      'd4-a7',
+      'd4-b2',
+      'd4-b6',
+      'd4-c3',
+      'd4-c5',
+      'd4-e3',
+      'd4-e5',
+      'd4-f2',
+      'd4-g1',
+    ]);
+    expect(kingMoves).not.toContain('d4-g7');
   });
 
-  it('restricts king quiet moves to 1 step in English rules', () => {
+  it('restricts English king quiet moves to one diagonal step without re-promoting', () => {
     const pos = new BoardBuilder(englishRules)
       .turn('white')
-      .whiteKing(17)
-      .blackMan(3)
+      .whiteKing(sq('d4'))
+      .blackMan(sq('h8'))
       .build();
 
-    const kingMoves = pos.legalMoves().filter((m) => m.from === 17);
+    const kingMoves = pos.legalMoves().filter((m) => m.from === sq('d4'));
     const destinations = kingMoves.map((m) => m.path[0]).sort((a, b) => a - b);
-    expect(destinations).toEqual([13, 14, 21, 22]);
+    expect(destinations).toEqual([sq('c5'), sq('e5'), sq('c3'), sq('e3')]);
+    expect(kingMoves.every((m) => m.promotes === false)).toBe(true);
+  });
+
+  it('crowns a man that reaches the promotion row with a quiet move', () => {
+    const pos = new BoardBuilder(ukrainianRules)
+      .turn('white')
+      .whiteMan(sq('c7'))
+      .blackMan(sq('a5'))
+      .build();
+
+    const promoMoves = pos.legalMoves();
+    expect(promoMoves).toHaveLength(2);
+    expect(promoMoves.every((m) => m.promotes === true)).toBe(true);
+    const next = pos.apply(promoMoves[0]);
+    expect(next.pieceAt(promoMoves[0].path[0])).toEqual({
+      color: 'white',
+      kind: 'king',
+    });
   });
 });
