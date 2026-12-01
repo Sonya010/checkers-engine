@@ -3,17 +3,11 @@ import { InvalidPositionError } from './errors.js';
 import { createCustomPosition } from './position.js';
 import { Color, Piece, Position, Rules, Square } from './types.js';
 
-export interface PiecePlacement {
-  readonly sq: Square;
-  readonly color: Color;
-  readonly kind: 'man' | 'king';
-}
-
 export class BoardBuilder {
   private readonly rules: Rules;
   private readonly pieces = new Map<Square, Piece>();
   private currentTurn: Color;
-  private kingMovesClock: number = 0;
+  private kingMoveClock: number = 0;
   private endgameClock: number = 0;
 
   constructor(rules: Rules) {
@@ -26,22 +20,37 @@ export class BoardBuilder {
     return this;
   }
 
-  kingOnlyHalfMoves(plies: number): this {
-    this.kingMovesClock = plies;
+  kingMoveHalfMoves(halfMoves: number): this {
+    if (!Number.isInteger(halfMoves) || halfMoves < 0) {
+      throw new InvalidPositionError(
+        `kingMoveHalfMoves must be a non-negative integer, got ${halfMoves}`,
+      );
+    }
+    this.kingMoveClock = halfMoves;
     return this;
   }
 
-  endgameHalfMoves(plies: number): this {
-    this.endgameClock = plies;
+  endgameHalfMoves(halfMoves: number): this {
+    if (!Number.isInteger(halfMoves) || halfMoves < 0) {
+      throw new InvalidPositionError(
+        `endgameHalfMoves must be a non-negative integer, got ${halfMoves}`,
+      );
+    }
+    this.endgameClock = halfMoves;
     return this;
   }
 
   place(sq: Square, color: Color, kind: 'man' | 'king' = 'man'): this {
     const geometry = getBoardGeometry(this.rules.boardSize);
-    if (sq < 0 || sq >= geometry.squareCount) {
+    if (!Number.isInteger(sq) || sq < 0 || sq >= geometry.squareCount) {
       throw new InvalidPositionError(`Square ${sq} is out of bounds`);
     }
-    this.pieces.set(sq, { color, kind });
+    if (kind === 'man' && geometry.isPromotionSquare(sq, color)) {
+      throw new InvalidPositionError(
+        `A ${color} man cannot be placed on its promotion square ${sq}`,
+      );
+    }
+    this.pieces.set(sq, Object.freeze({ color, kind }));
     return this;
   }
 
@@ -88,77 +97,8 @@ export class BoardBuilder {
       rules: this.rules,
       pieces: this.pieces,
       turn: this.currentTurn,
-      kingOnlyHalfMoves: this.kingMovesClock,
+      kingMoveHalfMoves: this.kingMoveClock,
       endgameHalfMoves: this.endgameClock,
     });
   }
 }
-
-export function positionFromAscii(
-  rules: Rules,
-  asciiGrid: string,
-  turn: Color = rules.firstMover,
-): Position {
-  const geometry = getBoardGeometry(rules.boardSize);
-  const tokens = asciiGrid
-    .trim()
-    .split(/\s+/)
-    .filter((t) => t.length > 0);
-
-  const pieces = new Map<Square, Piece>();
-
-  if (tokens.length === geometry.squareCount) {
-    for (let sq = 0; sq < geometry.squareCount; sq++) {
-      const piece = parsePieceToken(tokens[sq]);
-      if (piece !== null) {
-        pieces.set(sq, piece);
-      }
-    }
-  } else if (tokens.length === rules.boardSize * rules.boardSize) {
-    for (let r = 0; r < rules.boardSize; r++) {
-      for (let c = 0; c < rules.boardSize; c++) {
-        const token = tokens[r * rules.boardSize + c];
-        const piece = parsePieceToken(token);
-        if (piece !== null) {
-          const sq = geometry.squareFromCoords(r, c);
-          if (sq === -1) {
-            throw new InvalidPositionError(
-              `Piece token '${token}' placed on light square at (${r}, ${c})`,
-            );
-          }
-          pieces.set(sq, piece);
-        }
-      }
-    }
-  } else {
-    throw new InvalidPositionError(
-      `ASCII grid has ${tokens.length} tokens, expected ${geometry.squareCount} or ${rules.boardSize * rules.boardSize}`,
-    );
-  }
-
-  return createCustomPosition({
-    rules,
-    pieces,
-    turn,
-  });
-}
-
-function parsePieceToken(token: string): Piece | null {
-  switch (token) {
-    case 'w':
-      return { color: 'white', kind: 'man' };
-    case 'W':
-      return { color: 'white', kind: 'king' };
-    case 'b':
-      return { color: 'black', kind: 'man' };
-    case 'B':
-      return { color: 'black', kind: 'king' };
-    case '.':
-    case '-':
-    case '_':
-      return null;
-    default:
-      throw new InvalidPositionError(`Unrecognized piece token: '${token}'`);
-  }
-}
-
