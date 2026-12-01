@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { formatMove } from '../../../src/notation/move-notation.js';
-import { parseSquareAlgebraic } from '../../../src/notation/coordinates.js';
 import { BoardBuilder } from '../../../src/rules/board-builder.js';
 import { englishRules, ukrainianRules } from '../../../src/rules/variants/index.js';
-
-const sq = (coord: string) => parseSquareAlgebraic(coord, 8);
+import { sq } from '../../helpers/sq.js';
 
 describe('MoveGenerator capture rules', () => {
   it('enforces mandatory capture and suppresses quiet moves', () => {
@@ -42,6 +40,45 @@ describe('MoveGenerator capture rules', () => {
     const moves = pos.legalMoves();
     expect(moves.every((m) => m.captured.length === 0)).toBe(true);
     expect(moves).toHaveLength(2);
+  });
+
+  it('allows kings to capture backward in English rules', () => {
+    const pos = new BoardBuilder(englishRules)
+      .turn('white')
+      .whiteKing(sq('e5'))
+      .blackMan(sq('d4'))
+      .build();
+
+    const moves = pos.legalMoves();
+    expect(moves).toHaveLength(1);
+    expect(moves[0].from).toBe(sq('e5'));
+    expect(moves[0].path).toEqual([sq('c3')]);
+    expect(moves[0].captured).toEqual([sq('d4')]);
+  });
+
+  it('crowns a man when a capture ends on the promotion row with no continuation', () => {
+    const pos = new BoardBuilder(ukrainianRules)
+      .turn('white')
+      .whiteMan(sq('b6'))
+      .blackMan(sq('c7'))
+      .build();
+
+    const moves = pos.legalMoves();
+    expect(moves).toHaveLength(1);
+    expect(formatMove(moves[0], ukrainianRules)).toBe('b6:d8');
+    expect(moves[0].promotes).toBe(true);
+  });
+
+  it('prevents a flying king from capturing friendly pieces', () => {
+    const pos = new BoardBuilder(ukrainianRules)
+      .turn('white')
+      .whiteKing(sq('a1'))
+      .whiteMan(sq('c3'))
+      .blackMan(sq('h8'))
+      .build();
+
+    const moves = pos.legalMoves();
+    expect(moves.every((m) => m.captured.length === 0)).toBe(true);
   });
 
   it('requires completing the full multi-jump capture sequence', () => {

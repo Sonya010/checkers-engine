@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { parseSquareAlgebraic } from '../../../src/notation/coordinates.js';
 import { formatMove } from '../../../src/notation/move-notation.js';
 import { BoardBuilder } from '../../../src/rules/board-builder.js';
 import { englishRules, ukrainianRules } from '../../../src/rules/variants/index.js';
-
-const sq = (coord: string) => parseSquareAlgebraic(coord, 8);
+import { sq } from '../../helpers/sq.js';
 
 describe('Flying kings and mid-capture promotions', () => {
   it('allows flying king to land on any empty square behind captured piece when no further captures exist', () => {
