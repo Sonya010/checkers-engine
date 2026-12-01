@@ -5,6 +5,5 @@ export * from './zobrist.js';
 export * from './move-generator.js';
 export * from './position.js';
 export * from './game.js';
-export * from './symmetry.js';
 export * from './board-builder.js';
 export * from './variants/index.js';

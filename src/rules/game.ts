@@ -8,20 +8,22 @@ export interface GameHistoryEntry {
   readonly positionAfter: Position;
 }
 
+const REPETITION_DRAW: GameStatus = Object.freeze({
+  kind: 'draw',
+  reason: 'repetition',
+});
+
 export class Game {
   private currentPosition: Position;
-  private readonly initialPosition: Position;
   private readonly history: GameHistoryEntry[] = [];
   private readonly keyCounts = new Map<bigint, number>();
 
   constructor(rulesOrPosition: Rules | Position) {
-    if ('pieceAt' in rulesOrPosition) {
-      this.initialPosition = rulesOrPosition;
-    } else {
-      this.initialPosition = createInitialPosition(rulesOrPosition);
-    }
-    this.currentPosition = this.initialPosition;
-    this.recordPositionKey(this.currentPosition.key);
+    this.currentPosition =
+      'pieceAt' in rulesOrPosition
+        ? rulesOrPosition
+        : createInitialPosition(rulesOrPosition);
+    this.recordPositionKey(this.currentPosition.repetitionKey);
   }
 
   get position(): Position {
@@ -33,11 +35,11 @@ export class Game {
   }
 
   get moves(): readonly Move[] {
-    return this.history.map((h) => h.move);
+    return Object.freeze(this.history.map((h) => h.move));
   }
 
   get entries(): readonly GameHistoryEntry[] {
-    return [...this.history];
+    return Object.freeze([...this.history]);
   }
 
   play(move: Move): void {
@@ -49,36 +51,38 @@ export class Game {
     }
 
     const nextPosition = this.currentPosition.apply(move);
-    this.history.push({
-      move: {
-        from: move.from,
-        path: [...move.path],
-        captured: [...move.captured],
-        promotes: move.promotes,
-      },
-      positionBefore: this.currentPosition,
-      positionAfter: nextPosition,
+    const frozenMove: Move = Object.freeze({
+      from: move.from,
+      path: Object.freeze([...move.path]),
+      captured: Object.freeze([...move.captured]),
+      promotes: move.promotes,
     });
 
+    this.history.push(
+      Object.freeze({
+        move: frozenMove,
+        positionBefore: this.currentPosition,
+        positionAfter: nextPosition,
+      }),
+    );
+
     this.currentPosition = nextPosition;
-    this.recordPositionKey(nextPosition.key);
+    this.recordPositionKey(nextPosition.repetitionKey);
   }
 
   status(): GameStatus {
-    const repetitionLimit = this.currentPosition.rules.draw.repetitionCount;
-    const occurrences = this.keyCounts.get(this.currentPosition.key) ?? 0;
+    const drawLimit = this.currentPosition.rules.draw.occurrencesForDraw;
+    const occurrences =
+      this.keyCounts.get(this.currentPosition.repetitionKey) ?? 0;
 
-    if (occurrences >= repetitionLimit) {
-      return {
-        kind: 'draw',
-        reason: 'repetition',
-      };
+    if (occurrences >= drawLimit) {
+      return REPETITION_DRAW;
     }
 
     return this.currentPosition.status();
   }
 
-  repetitionCount(key: bigint = this.currentPosition.key): number {
+  occurrenceCount(key: bigint = this.currentPosition.repetitionKey): number {
     return this.keyCounts.get(key) ?? 0;
   }
 
@@ -87,4 +91,3 @@ export class Game {
     this.keyCounts.set(key, prev + 1);
   }
 }
-
