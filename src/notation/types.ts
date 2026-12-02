@@ -1,4 +1,4 @@
-import { Move, Rules } from '../rules/types.js';
+import { GameStatus, Move, Position, Rules } from '../rules/types.js';
 
 export type CoordinateFormat = 'algebraic' | 'numeric';
 
@@ -12,15 +12,27 @@ export interface PdnMoveEntry {
   readonly column?: number;
 }
 
+/**
+ * `moves` is the single canonical ordered list of half-moves with optional comments and source locations.
+ */
 export interface PdnGame {
-  readonly headers: Record<string, string>;
-  readonly moves: string[];
-  readonly moveEntries: PdnMoveEntry[];
+  readonly headers: Readonly<Record<string, string>>;
+  readonly moves: readonly PdnMoveEntry[];
   readonly result: PdnResult;
+}
+
+export interface ReplayedPdnStep {
+  readonly plyIndex: number;
+  readonly moveText: string;
+  readonly move: Move;
+  readonly positionAfter: Position;
 }
 
 export interface ReplayedPdnGame {
   readonly pdn: PdnGame;
   readonly rules: Rules;
-  readonly appliedMoves: Move[];
+  readonly appliedMoves: readonly Move[];
+  readonly steps: readonly ReplayedPdnStep[];
+  readonly finalPosition: Position;
+  readonly finalStatus: GameStatus;
 }
