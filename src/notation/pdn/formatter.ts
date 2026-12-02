@@ -1,9 +1,10 @@
 import { Game } from '../../rules/game.js';
 import { GameStatus } from '../../rules/types.js';
+import { ParseError } from '../errors.js';
 import { formatMove } from '../move-notation.js';
 import { PdnGame, PdnMoveEntry, PdnResult } from '../types.js';
 
-const STANDARD_HEADER_ORDER = [
+const STANDARD_HEADER_ORDER: readonly string[] = Object.freeze([
   'Event',
   'Site',
   'Date',
@@ -13,7 +14,10 @@ const STANDARD_HEADER_ORDER = [
   'Result',
   'GameType',
   'Rules',
-];
+]);
+
+const HEADER_NAME_REGEX = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const MAX_PDN_LINE_LENGTH = 80;
 
 export function statusToPdnResult(status: GameStatus): PdnResult {
   if (status.kind === 'win') {
@@ -42,8 +46,17 @@ export function formatPdn(game: PdnGame): string {
   }
 
   for (const key of orderedKeys) {
-    const val = game.headers[key].replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-    lines.push(`[${key} "${val}"]`);
+    if (!HEADER_NAME_REGEX.test(key)) {
+      throw new ParseError(`Invalid PDN header name '${key}'`);
+    }
+    const rawVal = game.headers[key];
+    if (/[\r\n]/.test(rawVal)) {
+      throw new ParseError(
+        `PDN header value for '${key}' cannot contain line breaks`,
+      );
+    }
+    const escaped = rawVal.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    lines.push(`[${key} "${escaped}"]`);
   }
 
   if (lines.length > 0) {
@@ -51,27 +64,28 @@ export function formatPdn(game: PdnGame): string {
   }
 
   const moveTokens: string[] = [];
-  const entries: readonly PdnMoveEntry[] =
-    game.moveEntries && game.moveEntries.length === game.moves.length
-      ? game.moveEntries
-      : game.moves.map((m) => ({ text: m }));
 
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i];
+  for (let i = 0; i < game.moves.length; i++) {
+    const entry = game.moves[i];
     if (i % 2 === 0) {
       const moveNum = entry.moveNumber ?? Math.floor(i / 2) + 1;
       moveTokens.push(`${moveNum}.`);
     }
     moveTokens.push(entry.text);
-    if (entry.comment && entry.comment.trim().length > 0) {
-      moveTokens.push(`{${entry.comment.trim()}}`);
+    if (entry.comment !== undefined && entry.comment.trim().length > 0) {
+      const comment = entry.comment.trim();
+      if (comment.includes('{') || comment.includes('}')) {
+        throw new ParseError(
+          `PDN comment cannot contain brace characters ('{' or '}')`,
+        );
+      }
+      moveTokens.push(`{${comment}}`);
     }
   }
 
-  const resultToken: PdnResult = game.result ?? '*';
-  moveTokens.push(resultToken);
+  moveTokens.push(game.result);
 
-  const wrappedMoves = wrapTokensToLines(moveTokens, 80);
+  const wrappedMoves = wrapTokensToLines(moveTokens, MAX_PDN_LINE_LENGTH);
   for (const moveLine of wrappedMoves) {
     lines.push(moveLine);
   }
@@ -79,7 +93,10 @@ export function formatPdn(game: PdnGame): string {
   return lines.join('\n').trim() + '\n';
 }
 
-function wrapTokensToLines(tokens: readonly string[], maxLen: number): string[] {
+function wrapTokensToLines(
+  tokens: readonly string[],
+  maxLen: number,
+): string[] {
   const lines: string[] = [];
   let currentLine = '';
 
@@ -105,8 +122,9 @@ function wrapTokensToLines(tokens: readonly string[], maxLen: number): string[] 
 export function gameToPdn(
   game: Game,
   extraHeaders: Record<string, string> = {},
+  overrideStatus?: GameStatus,
 ): PdnGame {
-  const status = game.status();
+  const status = overrideStatus ?? game.status();
   const result = statusToPdnResult(status);
   const rules = game.rules;
 
@@ -119,31 +137,30 @@ export function gameToPdn(
     ...extraHeaders,
   };
 
-  const moves: string[] = [];
-  const moveEntries: PdnMoveEntry[] = [];
+  const moves: PdnMoveEntry[] = [];
 
   for (let i = 0; i < game.entries.length; i++) {
     const entry = game.entries[i];
     const formatted = formatMove(entry.move, rules);
-    moves.push(formatted);
-    moveEntries.push({
-      moveNumber: i % 2 === 0 ? Math.floor(i / 2) + 1 : undefined,
-      text: formatted,
-    });
+    moves.push(
+      Object.freeze({
+        moveNumber: i % 2 === 0 ? Math.floor(i / 2) + 1 : undefined,
+        text: formatted,
+      }),
+    );
   }
 
-  return {
-    headers,
-    moves,
-    moveEntries,
+  return Object.freeze({
+    headers: Object.freeze(headers),
+    moves: Object.freeze(moves),
     result,
-  };
+  });
 }
 
 export function formatGameAsPdn(
   game: Game,
   extraHeaders: Record<string, string> = {},
+  overrideStatus?: GameStatus,
 ): string {
-  return formatPdn(gameToPdn(game, extraHeaders));
+  return formatPdn(gameToPdn(game, extraHeaders, overrideStatus));
 }
-

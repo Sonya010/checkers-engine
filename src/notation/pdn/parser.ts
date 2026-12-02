@@ -2,13 +2,19 @@ import { Game } from '../../rules/game.js';
 import { Move, Rules } from '../../rules/types.js';
 import {
   englishRules,
-  getRulesById,
+  internationalRules,
   ukrainianRules,
 } from '../../rules/variants/index.js';
 import { ParseError } from '../errors.js';
-import { parseMove } from '../move-notation.js';
-import { PdnGame, PdnMoveEntry, PdnResult, ReplayedPdnGame } from '../types.js';
-import { PdnToken, tokenizePdn } from './tokenizer.js';
+import { formatMove, parseMove } from '../move-notation.js';
+import {
+  PdnGame,
+  PdnMoveEntry,
+  PdnResult,
+  ReplayedPdnGame,
+  ReplayedPdnStep,
+} from '../types.js';
+import { isPdnResult, PdnToken, tokenizePdn } from './tokenizer.js';
 
 const MOVE_SYNTAX_REGEX =
   /^([a-jA-J](?:10|[1-9])|\d+)(?:[-:xX×]([a-jA-J](?:10|[1-9])|\d+))+$/;
@@ -84,7 +90,6 @@ export function parsePdn(text: string): PdnGame {
     headers[tagNameTok.value] = tagValueTok.value;
   }
 
-  const moves: string[] = [];
   const moveEntries: PdnMoveEntry[] = [];
   let result: PdnResult | null = null;
   let pendingMoveNumber: number | undefined = undefined;
@@ -95,10 +100,10 @@ export function parsePdn(text: string): PdnGame {
     if (tok.kind === 'COMMENT') {
       if (moveEntries.length > 0) {
         const prev = moveEntries[moveEntries.length - 1];
-        moveEntries[moveEntries.length - 1] = {
+        moveEntries[moveEntries.length - 1] = Object.freeze({
           ...prev,
           comment: prev.comment ? `${prev.comment} ${tok.value}` : tok.value,
-        };
+        });
       }
       idx++;
       continue;
@@ -128,12 +133,16 @@ export function parsePdn(text: string): PdnGame {
           text,
         );
       }
-      result = tok.value as PdnResult;
+      result = tok.value;
       idx++;
       continue;
     }
 
-    if (tok.kind === 'TAG_OPEN' || tok.kind === 'TAG_CLOSE' || tok.kind === 'STRING') {
+    if (
+      tok.kind === 'TAG_OPEN' ||
+      tok.kind === 'TAG_CLOSE' ||
+      tok.kind === 'STRING'
+    ) {
       throw new ParseError(
         `Unexpected header token '${tok.value}' in move section`,
         tok.line,
@@ -142,58 +151,50 @@ export function parsePdn(text: string): PdnGame {
       );
     }
 
-    if (tok.kind === 'WORD') {
-      if (result !== null) {
-        throw new ParseError(
-          `Unexpected move '${tok.value}' after game result '${result}'`,
-          tok.line,
-          tok.column,
-          text,
-        );
-      }
+    if (result !== null) {
+      throw new ParseError(
+        `Unexpected move '${tok.value}' after game result '${result}'`,
+        tok.line,
+        tok.column,
+        text,
+      );
+    }
 
-      if (!MOVE_SYNTAX_REGEX.test(tok.value)) {
-        throw new ParseError(
-          `Invalid move token '${tok.value}' in PDN`,
-          tok.line,
-          tok.column,
-          text,
-        );
-      }
+    if (!MOVE_SYNTAX_REGEX.test(tok.value)) {
+      throw new ParseError(
+        `Invalid move token '${tok.value}' in PDN`,
+        tok.line,
+        tok.column,
+        text,
+      );
+    }
 
-      moves.push(tok.value);
-      moveEntries.push({
+    moveEntries.push(
+      Object.freeze({
         moveNumber: pendingMoveNumber,
         text: tok.value,
         line: tok.line,
         column: tok.column,
-      });
-      pendingMoveNumber = undefined;
-      idx++;
-      continue;
-    }
+      }),
+    );
+    pendingMoveNumber = undefined;
+    idx++;
   }
 
   const headerResult = headers.Result;
   if (result === null) {
-    if (
-      headerResult === '1-0' ||
-      headerResult === '0-1' ||
-      headerResult === '1/2-1/2' ||
-      headerResult === '*'
-    ) {
+    if (headerResult !== undefined && isPdnResult(headerResult)) {
       result = headerResult;
     } else {
       result = '*';
     }
   }
 
-  return {
-    headers,
-    moves,
-    moveEntries,
+  return Object.freeze({
+    headers: Object.freeze(headers),
+    moves: Object.freeze(moveEntries),
     result,
-  };
+  });
 }
 
 export function resolveRulesFromPdn(
@@ -203,8 +204,14 @@ export function resolveRulesFromPdn(
   const variantHeader =
     pdn.headers.Rules ?? pdn.headers.Variant ?? pdn.headers.GameType;
 
-  if (!variantHeader) {
-    if (pdn.moves.length > 0 && /^\d/.test(pdn.moves[0])) {
+  if (variantHeader === undefined) {
+    if (pdn.moves.length > 0 && /^\d/.test(pdn.moves[0].text)) {
+      for (let i = 0; i < pdn.moves.length; i++) {
+        const nums = pdn.moves[i].text.match(/\d+/g);
+        if (nums && nums.some((n) => Number.parseInt(n, 10) > 32)) {
+          return internationalRules;
+        }
+      }
       return englishRules;
     }
     return fallbackRules;
@@ -225,12 +232,17 @@ export function resolveRulesFromPdn(
   ) {
     return englishRules;
   }
-
-  try {
-    return getRulesById(normalized);
-  } catch {
-    return fallbackRules;
+  if (
+    normalized === 'international' ||
+    normalized === '20' ||
+    normalized.startsWith('20,')
+  ) {
+    return internationalRules;
   }
+
+  throw new ParseError(
+    `Unknown or unsupported rules variant '${variantHeader}' in PDN`,
+  );
 }
 
 export function replayPdn(
@@ -241,20 +253,30 @@ export function replayPdn(
   const rules = overrideRules ?? resolveRulesFromPdn(pdn);
   const game = new Game(rules);
   const appliedMoves: Move[] = [];
+  const steps: ReplayedPdnStep[] = [];
 
   for (let i = 0; i < pdn.moves.length; i++) {
-    const moveText = pdn.moves[i];
-    const entry = pdn.moveEntries[i];
-    const line = entry?.line ?? 1;
-    const column = entry?.column ?? i + 1;
-    const move = parseMove(moveText, game.position, line, column);
+    const entry = pdn.moves[i];
+    const move = parseMove(entry.text, game.position, entry.line, entry.column);
+    const formatted = formatMove(move, rules);
     game.play(move);
     appliedMoves.push(move);
+    steps.push(
+      Object.freeze({
+        plyIndex: i + 1,
+        moveText: formatted,
+        move,
+        positionAfter: game.position,
+      }),
+    );
   }
 
-  return {
+  return Object.freeze({
     pdn,
     rules,
-    appliedMoves,
-  };
+    appliedMoves: Object.freeze(appliedMoves),
+    steps: Object.freeze(steps),
+    finalPosition: game.position,
+    finalStatus: game.status(),
+  });
 }

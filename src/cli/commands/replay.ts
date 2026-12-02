@@ -1,7 +1,5 @@
 import * as fs from 'node:fs';
-import { formatMove, parseMove } from '../../notation/move-notation.js';
-import { parsePdn, resolveRulesFromPdn } from '../../notation/pdn/parser.js';
-import { Game } from '../../rules/game.js';
+import { replayPdn } from '../../notation/pdn/parser.js';
 import { GameStatus, Position, Rules } from '../../rules/types.js';
 import { renderBoard } from '../renderer.js';
 
@@ -13,7 +11,7 @@ export interface ReplayStep {
 
 export interface ReplayResult {
   readonly rules: Rules;
-  readonly steps: ReplayStep[];
+  readonly steps: readonly ReplayStep[];
   readonly finalStatus: GameStatus;
   readonly summaryText: string;
 }
@@ -22,36 +20,22 @@ export function replayFromPdnText(
   pdnText: string,
   overrideRules?: Rules,
 ): ReplayResult {
-  const pdn = parsePdn(pdnText);
-  const rules = overrideRules ?? resolveRulesFromPdn(pdn);
-  const game = new Game(rules);
-  const steps: ReplayStep[] = [];
+  const replayed = replayPdn(pdnText, overrideRules);
   const logLines: string[] = [];
 
-  logLines.push(`Replaying game (${rules.id}): ${pdn.moves.length} half-moves`);
+  logLines.push(
+    `Replaying game (${replayed.rules.id}): ${replayed.steps.length} half-moves`,
+  );
 
-  for (let i = 0; i < pdn.moves.length; i++) {
-    const rawMove = pdn.moves[i];
-    const entry = pdn.moveEntries[i];
-    const line = entry?.line ?? 1;
-    const column = entry?.column ?? i + 1;
-    const move = parseMove(rawMove, game.position, line, column);
-    const formatted = formatMove(move, rules);
-    game.play(move);
-
-    steps.push({
-      plyIndex: i + 1,
-      moveText: formatted,
-      positionAfter: game.position,
-    });
-
-    logLines.push(`Ply ${i + 1}: ${formatted}`);
+  for (let i = 0; i < replayed.steps.length; i++) {
+    const step = replayed.steps[i];
+    logLines.push(`Ply ${step.plyIndex}: ${step.moveText}`);
   }
 
   logLines.push('');
-  logLines.push(renderBoard(game.position));
+  logLines.push(renderBoard(replayed.finalPosition));
 
-  const finalStatus = game.status();
+  const finalStatus = replayed.finalStatus;
   if (finalStatus.kind === 'win') {
     logLines.push(`Final status: ${finalStatus.winner} wins`);
   } else if (finalStatus.kind === 'draw') {
@@ -61,8 +45,8 @@ export function replayFromPdnText(
   }
 
   return {
-    rules,
-    steps,
+    rules: replayed.rules,
+    steps: replayed.steps,
     finalStatus,
     summaryText: logLines.join('\n'),
   };
