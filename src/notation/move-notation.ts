@@ -1,5 +1,9 @@
 import { Move, Position, Rules, Square } from '../rules/types.js';
-import { formatSquare, getCoordinateFormat, parseSquare } from './coordinates.js';
+import {
+  formatSquare,
+  getCoordinateFormat,
+  parseSquare,
+} from './coordinates.js';
 import { ParseError } from './errors.js';
 
 export function getCaptureSeparator(rules: Rules): ':' | 'x' {
@@ -14,29 +18,18 @@ export function formatMove(move: Move, rules: Rules): string {
   return formattedSquares.join(separator);
 }
 
-export function formatMoveShort(move: Move, rules: Rules): string {
-  const startSq = formatSquare(move.from, rules);
-  const endSq = formatSquare(move.path[move.path.length - 1], rules);
-  const separator =
-    move.captured.length > 0 ? getCaptureSeparator(rules) : '-';
-  return `${startSq}${separator}${endSq}`;
-}
-
 export function parseMove(
   text: string,
   position: Position,
-  line: number = 1,
-  column: number = 1,
+  line?: number,
+  column?: number,
 ): Move {
-  if (typeof text !== 'string') {
-    throw new ParseError('Move text must be a string', line, column, '');
-  }
-
   const trimmed = text.trim();
   if (trimmed.length === 0) {
     throw new ParseError('Empty move string', line, column, text);
   }
 
+  const expectedCapSep = getCaptureSeparator(position.rules);
   const hasDash = trimmed.includes('-');
   const hasColon = trimmed.includes(':');
   const hasX = /[xX×]/.test(trimmed);
@@ -46,7 +39,7 @@ export function parseMove(
 
   if (separatorTypesCount === 0) {
     throw new ParseError(
-      `Missing move separator ('-', ':', or 'x') in '${trimmed}'`,
+      `Missing move separator ('-' or '${expectedCapSep}') in '${trimmed}'`,
       line,
       column,
       text,
@@ -63,18 +56,28 @@ export function parseMove(
   }
 
   const isCaptureNotation = hasColon || hasX;
+  if (isCaptureNotation) {
+    if (expectedCapSep === ':' && !hasColon) {
+      throw new ParseError(
+        `Capture move '${trimmed}' must use ':' separator for ${position.rules.id} rules`,
+        line,
+        column,
+        text,
+      );
+    }
+    if (expectedCapSep === 'x' && !hasX) {
+      throw new ParseError(
+        `Capture move '${trimmed}' must use 'x' separator for ${position.rules.id} rules`,
+        line,
+        column,
+        text,
+      );
+    }
+  }
+
   const parts = isCaptureNotation
     ? trimmed.split(/[:xX×]/)
     : trimmed.split('-');
-
-  if (parts.length < 2) {
-    throw new ParseError(
-      `Move '${trimmed}' must contain at least origin and destination squares`,
-      line,
-      column,
-      text,
-    );
-  }
 
   for (let i = 0; i < parts.length; i++) {
     if (parts[i].trim().length === 0) {
@@ -190,4 +193,3 @@ function arraysMatch(a: readonly number[], b: readonly number[]): boolean {
   }
   return true;
 }
-
