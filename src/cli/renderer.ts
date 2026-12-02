@@ -1,8 +1,7 @@
+import { FILE_LETTERS } from '../notation/coordinates.js';
 import { formatMove } from '../notation/move-notation.js';
-import { getBoardGeometry } from '../rules/board.js';
+import { squareFromCoords } from '../rules/board.js';
 import { Piece, Position } from '../rules/types.js';
-
-const FILE_HEADERS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'];
 
 export function formatPieceSymbol(piece: Piece | null): string {
   if (piece === null) {
@@ -16,12 +15,11 @@ export function formatPieceSymbol(piece: Piece | null): string {
 
 export function renderBoard(position: Position): string {
   const size = position.rules.boardSize;
-  const geometry = getBoardGeometry(size);
   const showNumbers = position.rules.id !== 'ukrainian';
   const squaresPerRow = size / 2;
   const lines: string[] = [];
 
-  const fileRow = '    ' + FILE_HEADERS.slice(0, size).join(' ');
+  const fileRow = '    ' + FILE_LETTERS.slice(0, size).split('').join(' ');
   lines.push(fileRow);
   lines.push('  +' + '-'.repeat(size * 2 + 1) + '+');
 
@@ -30,8 +28,8 @@ export function renderBoard(position: Position): string {
     const cells: string[] = [];
 
     for (let c = 0; c < size; c++) {
-      const sq = geometry.squareFromCoords(r, c);
-      if (sq === -1) {
+      const sq = squareFromCoords(r, c, size);
+      if (sq === null) {
         cells.push(' ');
       } else {
         cells.push(formatPieceSymbol(position.pieceAt(sq)));

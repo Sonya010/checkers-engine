@@ -1,52 +1,35 @@
-import { getBoardGeometry } from '../rules/board.js';
-import { Rules, Square } from '../rules/types.js';
+import {
+  getBoardSquares,
+  getSquareCoords,
+  squareFromCoords,
+} from '../rules/board.js';
+import { BoardSize, Rules, Square } from '../rules/types.js';
 import { ParseError } from './errors.js';
 import { CoordinateFormat } from './types.js';
 
-const FILE_LETTERS = 'abcdefghij';
+export const FILE_LETTERS = 'abcdefghij';
 
 export function getCoordinateFormat(rules: Rules): CoordinateFormat {
   return rules.id === 'ukrainian' ? 'algebraic' : 'numeric';
 }
 
-export function formatSquareAlgebraic(
-  sq: Square,
-  boardSize: 8 | 10 = 8,
-): string {
-  const geometry = getBoardGeometry(boardSize);
-  if (sq < 0 || sq >= geometry.squareCount) {
-    throw new ParseError(
-      `Square index ${sq} is out of range for ${boardSize}x${boardSize} board`,
-      1,
-      1,
-      String(sq),
-    );
-  }
-  const { row, col } = geometry.coords[sq];
+export function formatSquareAlgebraic(sq: Square, boardSize: BoardSize): string {
+  const { row, col } = getSquareCoords(sq, boardSize);
   const file = FILE_LETTERS[col];
   const rank = boardSize - row;
   return `${file}${rank}`;
 }
 
-export function formatSquareNumeric(
-  sq: Square,
-  boardSize: 8 | 10 = 8,
-): string {
-  const geometry = getBoardGeometry(boardSize);
-  if (sq < 0 || sq >= geometry.squareCount) {
-    throw new ParseError(
-      `Square index ${sq} is out of range for ${boardSize}x${boardSize} board`,
-      1,
-      1,
-      String(sq),
-    );
-  }
-  return String(sq + 1);
+export function formatSquareNumeric(sq: Square, boardSize: BoardSize): string {
+  const { row, col } = getSquareCoords(sq, boardSize);
+  const squaresPerRow = boardSize / 2;
+  const colIndexInRow = Math.floor(col / 2);
+  const pdnNumber = row * squaresPerRow + colIndexInRow + 1;
+  return String(pdnNumber);
 }
 
 export function formatSquare(sq: Square, rules: Rules): string {
-  const fmt = getCoordinateFormat(rules);
-  if (fmt === 'algebraic') {
+  if (getCoordinateFormat(rules) === 'algebraic') {
     return formatSquareAlgebraic(sq, rules.boardSize);
   }
   return formatSquareNumeric(sq, rules.boardSize);
@@ -54,9 +37,9 @@ export function formatSquare(sq: Square, rules: Rules): string {
 
 export function parseSquareAlgebraic(
   text: string,
-  boardSize: 8 | 10 = 8,
-  line: number = 1,
-  column: number = 1,
+  boardSize: BoardSize,
+  line?: number,
+  column?: number,
 ): Square {
   const trimmed = text.trim().toLowerCase();
   const match = /^([a-j])(10|[1-9])$/.exec(trimmed);
@@ -83,10 +66,9 @@ export function parseSquareAlgebraic(
   }
 
   const row = boardSize - rankNum;
-  const geometry = getBoardGeometry(boardSize);
-  const sq = geometry.squareFromCoords(row, col);
+  const sq = squareFromCoords(row, col, boardSize);
 
-  if (sq === -1) {
+  if (sq === null) {
     throw new ParseError(
       `Square '${text}' is a light square and not playable`,
       line,
@@ -100,9 +82,9 @@ export function parseSquareAlgebraic(
 
 export function parseSquareNumeric(
   text: string,
-  boardSize: 8 | 10 = 8,
-  line: number = 1,
-  column: number = 1,
+  boardSize: BoardSize,
+  line?: number,
+  column?: number,
 ): Square {
   const trimmed = text.trim();
   if (!/^\d+$/.test(trimmed)) {
@@ -115,38 +97,44 @@ export function parseSquareNumeric(
   }
 
   const num = Number.parseInt(trimmed, 10);
-  const geometry = getBoardGeometry(boardSize);
+  const squareCount = getBoardSquares(boardSize).length;
 
-  if (num < 1 || num > geometry.squareCount) {
+  if (num < 1 || num > squareCount) {
     throw new ParseError(
-      `Square number ${num} is out of range 1..${geometry.squareCount}`,
+      `Square number ${num} is out of range 1..${squareCount}`,
       line,
       column,
       text,
     );
   }
 
-  return num - 1;
+  const squaresPerRow = boardSize / 2;
+  const zeroBased = num - 1;
+  const row = Math.floor(zeroBased / squaresPerRow);
+  const colInRow = zeroBased % squaresPerRow;
+  const col = row % 2 === 0 ? colInRow * 2 + 1 : colInRow * 2;
+  const sq = squareFromCoords(row, col, boardSize);
+
+  if (sq === null) {
+    throw new ParseError(
+      `Square number ${num} did not map to a dark square`,
+      line,
+      column,
+      text,
+    );
+  }
+
+  return sq;
 }
 
 export function parseSquare(
   text: string,
   rules: Rules,
-  line: number = 1,
-  column: number = 1,
+  line?: number,
+  column?: number,
 ): Square {
-  const trimmed = text.trim();
-  if (/^[a-jA-J]/.test(trimmed)) {
-    return parseSquareAlgebraic(trimmed, rules.boardSize, line, column);
+  if (getCoordinateFormat(rules) === 'algebraic') {
+    return parseSquareAlgebraic(text, rules.boardSize, line, column);
   }
-  if (/^\d+$/.test(trimmed)) {
-    return parseSquareNumeric(trimmed, rules.boardSize, line, column);
-  }
-  throw new ParseError(
-    `Unrecognized square format '${text}'`,
-    line,
-    column,
-    text,
-  );
+  return parseSquareNumeric(text, rules.boardSize, line, column);
 }
-
