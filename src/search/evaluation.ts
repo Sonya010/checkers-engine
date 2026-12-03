@@ -1,4 +1,9 @@
-import { Color, Piece, Position } from '../rules/types.js';
+import {
+  getBoardSquares,
+  getSquareCoords,
+  squareFromCoords,
+} from '../rules/board.js';
+import { BoardSize, Color, Piece, Position } from '../rules/types.js';
 import { EvaluationWeights } from './types.js';
 
 export const WIN_SCORE = 100000;
@@ -8,8 +13,12 @@ export const DEFAULT_EVALUATION_WEIGHTS: EvaluationWeights = Object.freeze({
   manValue: 100,
   kingValue: 300,
   advancementWeight: 4,
-  centerWeight: 6,
-  backRankWeight: 8,
+  centerWeight: 8,
+  backRankWeight: 10,
+  edgePenalty: 4,
+  mainDiagonalKingBonus: 12,
+  mobilityWeight: 2,
+  supportWeight: 5,
   tempoBonus: 3,
 });
 
@@ -29,6 +38,15 @@ export function createEvaluationWeights(
       overrides.centerWeight ?? DEFAULT_EVALUATION_WEIGHTS.centerWeight,
     backRankWeight:
       overrides.backRankWeight ?? DEFAULT_EVALUATION_WEIGHTS.backRankWeight,
+    edgePenalty:
+      overrides.edgePenalty ?? DEFAULT_EVALUATION_WEIGHTS.edgePenalty,
+    mainDiagonalKingBonus:
+      overrides.mainDiagonalKingBonus ??
+      DEFAULT_EVALUATION_WEIGHTS.mainDiagonalKingBonus,
+    mobilityWeight:
+      overrides.mobilityWeight ?? DEFAULT_EVALUATION_WEIGHTS.mobilityWeight,
+    supportWeight:
+      overrides.supportWeight ?? DEFAULT_EVALUATION_WEIGHTS.supportWeight,
     tempoBonus: overrides.tempoBonus ?? DEFAULT_EVALUATION_WEIGHTS.tempoBonus,
   });
 }
@@ -47,26 +65,25 @@ export function evaluatePosition(
   }
 
   const boardSize = position.rules.boardSize;
-  const squareCount = (boardSize * boardSize) / 2;
-  const squaresPerRow = boardSize / 2;
+  const squares = getBoardSquares(boardSize);
 
   let whiteScore = 0;
   let blackScore = 0;
 
-  for (let sq = 0; sq < squareCount; sq++) {
+  for (let i = 0; i < squares.length; i++) {
+    const sq = squares[i];
     const piece = position.pieceAt(sq);
     if (piece === null) {
       continue;
     }
 
-    const row = Math.floor(sq / squaresPerRow);
-    const colInRow = sq % squaresPerRow;
+    const { row, col } = getSquareCoords(sq, boardSize);
     const pieceScore = evaluateSinglePiece(
+      position,
       piece,
       row,
-      colInRow,
+      col,
       boardSize,
-      squaresPerRow,
       weights,
     );
 
@@ -88,17 +105,17 @@ export function evaluatePosition(
 }
 
 function evaluateSinglePiece(
+  position: Position,
   piece: Piece,
   row: number,
-  colInRow: number,
-  boardSize: number,
-  squaresPerRow: number,
+  col: number,
+  boardSize: BoardSize,
   weights: EvaluationWeights,
 ): number {
   let score = piece.kind === 'king' ? weights.kingValue : weights.manValue;
 
   const isCenterRow = row >= 2 && row < boardSize - 2;
-  const isCenterCol = colInRow >= 1 && colInRow < squaresPerRow - 1;
+  const isCenterCol = col >= 2 && col < boardSize - 2;
   if (isCenterRow && isCenterCol) {
     score += weights.centerWeight;
   } else if (isCenterRow || isCenterCol) {
@@ -119,8 +136,85 @@ function evaluateSinglePiece(
         score += weights.backRankWeight;
       }
     }
+
+    if (col === 0 || col === boardSize - 1) {
+      score -= weights.edgePenalty;
+    }
+
+    score += evaluateManSupport(position, piece.color, row, col, boardSize) *
+      weights.supportWeight;
+    score += evaluateManMobility(position, piece.color, row, col, boardSize) *
+      weights.mobilityWeight;
+  } else {
+    if (row + col === boardSize - 1) {
+      score += weights.mainDiagonalKingBonus;
+    }
+    score += evaluateKingMobility(position, row, col, boardSize) *
+      weights.mobilityWeight;
   }
 
   return score;
 }
 
+function evaluateManSupport(
+  position: Position,
+  color: Color,
+  row: number,
+  col: number,
+  boardSize: BoardSize,
+): number {
+  const behindRow = color === 'white' ? row + 1 : row - 1;
+  let supporters = 0;
+
+  for (const dc of [-1, 1]) {
+    const neighborSq = squareFromCoords(behindRow, col + dc, boardSize);
+    if (neighborSq !== null) {
+      const neighbor = position.pieceAt(neighborSq);
+      if (neighbor !== null && neighbor.color === color) {
+        supporters++;
+      }
+    }
+  }
+
+  return supporters;
+}
+
+function evaluateManMobility(
+  position: Position,
+  color: Color,
+  row: number,
+  col: number,
+  boardSize: BoardSize,
+): number {
+  const forwardRow = color === 'white' ? row - 1 : row + 1;
+  let openSquares = 0;
+
+  for (const dc of [-1, 1]) {
+    const targetSq = squareFromCoords(forwardRow, col + dc, boardSize);
+    if (targetSq !== null && position.pieceAt(targetSq) === null) {
+      openSquares++;
+    }
+  }
+
+  return openSquares;
+}
+
+function evaluateKingMobility(
+  position: Position,
+  row: number,
+  col: number,
+  boardSize: BoardSize,
+): number {
+  let openSquares = 0;
+
+  for (const dr of [-1, 1]) {
+    for (const dc of [-1, 1]) {
+      const targetSq = squareFromCoords(row + dr, col + dc, boardSize);
+      if (targetSq !== null && position.pieceAt(targetSq) === null) {
+        openSquares++;
+      }
+    }
+  }
+
+  return openSquares;
+}
