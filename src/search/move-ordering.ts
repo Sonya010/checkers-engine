@@ -1,30 +1,13 @@
-import { Move } from '../rules/types.js';
-
-export function sameMove(a: Move, b: Move): boolean {
-  if (a.from !== b.from || a.promotes !== b.promotes) {
-    return false;
-  }
-  if (a.path.length !== b.path.length || a.captured.length !== b.captured.length) {
-    return false;
-  }
-  for (let i = 0; i < a.path.length; i++) {
-    if (a.path[i] !== b.path[i]) {
-      return false;
-    }
-  }
-  for (let i = 0; i < a.captured.length; i++) {
-    if (a.captured[i] !== b.captured[i]) {
-      return false;
-    }
-  }
-  return true;
-}
+import { getSquareCoords } from '../rules/board.js';
+import { movesEqual } from '../rules/move-generator.js';
+import { Move, Position } from '../rules/types.js';
 
 export function scoreMoveForOrdering(
   move: Move,
+  position: Position,
   ttBestMove?: Move | null,
 ): number {
-  if (ttBestMove && sameMove(move, ttBestMove)) {
+  if (ttBestMove && movesEqual(move, ttBestMove)) {
     return 100000;
   }
 
@@ -35,34 +18,33 @@ export function scoreMoveForOrdering(
   if (move.promotes) {
     priority += 5000;
   }
-  if (move.path.length > 1) {
-    priority += move.path.length * 50;
-  }
+
+  const boardSize = position.rules.boardSize;
+  const endSq = move.path[move.path.length - 1];
+  const { row, col } = getSquareCoords(endSq, boardSize);
+  const centerCoord = (boardSize - 1) / 2;
+  const distFromCenter =
+    Math.abs(row - centerCoord) + Math.abs(col - centerCoord);
+  const centerBonus = Math.round((boardSize - distFromCenter) * 5);
+
+  const advancement =
+    position.turn === 'white' ? boardSize - 1 - row : row;
+  priority += advancement * 10 + centerBonus;
 
   return priority;
 }
 
 export function orderMoves(
   moves: readonly Move[],
+  position: Position,
   ttBestMove?: Move | null,
 ): Move[] {
-  if (moves.length <= 1) {
-    return [...moves];
-  }
-
-  const scored = moves.map((move, index) => ({
+  const scored = moves.map((move) => ({
     move,
-    priority: scoreMoveForOrdering(move, ttBestMove),
-    index,
+    priority: scoreMoveForOrdering(move, position, ttBestMove),
   }));
 
-  scored.sort((a, b) => {
-    if (b.priority !== a.priority) {
-      return b.priority - a.priority;
-    }
-    return a.index - b.index;
-  });
+  scored.sort((a, b) => b.priority - a.priority);
 
   return scored.map((item) => item.move);
 }
-
