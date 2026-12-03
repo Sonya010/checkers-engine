@@ -1,4 +1,5 @@
 import { Move } from '../rules/types.js';
+import { DEFAULT_TT_MAX_ENTRIES } from './types.js';
 
 export type BoundFlag = 'exact' | 'lowerbound' | 'upperbound';
 
@@ -16,7 +17,7 @@ export class TranspositionTable {
   private hits = 0;
   private stores = 0;
 
-  constructor(maxEntries: number = 100000) {
+  constructor(maxEntries: number = DEFAULT_TT_MAX_ENTRIES) {
     this.maxEntries = Math.max(128, maxEntries);
   }
 
@@ -53,20 +54,25 @@ export class TranspositionTable {
       }
     }
 
-    this.table.set(entry.key, {
-      key: entry.key,
-      depth: entry.depth,
-      score: entry.score,
-      flag: entry.flag,
-      bestMove: entry.bestMove
-        ? {
-            from: entry.bestMove.from,
-            path: [...entry.bestMove.path],
-            captured: [...entry.bestMove.captured],
-            promotes: entry.bestMove.promotes,
-          }
-        : null,
-    });
+    const frozenBestMove: Move | null = entry.bestMove
+      ? Object.freeze({
+          from: entry.bestMove.from,
+          path: Object.freeze([...entry.bestMove.path]),
+          captured: Object.freeze([...entry.bestMove.captured]),
+          promotes: entry.bestMove.promotes,
+        })
+      : null;
+
+    this.table.set(
+      entry.key,
+      Object.freeze({
+        key: entry.key,
+        depth: entry.depth,
+        score: entry.score,
+        flag: entry.flag,
+        bestMove: frozenBestMove,
+      }),
+    );
     this.stores++;
   }
 
@@ -76,4 +82,3 @@ export class TranspositionTable {
     this.stores = 0;
   }
 }
-
