@@ -1,8 +1,11 @@
 import { getRulesById } from '../rules/variants/index.js';
+import { DEFAULT_SEARCH_DEPTH } from '../search/types.js';
 import { runBotMatch } from './commands/botmatch.js';
 import { runPlaySession } from './commands/play.js';
 import { replayFromFile } from './commands/replay.js';
 import { renderBoard } from './renderer.js';
+
+const DEFAULT_BOT_SPEC = `minimax:${DEFAULT_SEARCH_DEPTH}`;
 
 export interface ParsedCliArgs {
   readonly command: string;
@@ -19,7 +22,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let rulesId = 'ukrainian';
   let explicitRulesId: string | undefined;
   let white = 'human';
-  let black = 'minimax:4';
+  let black = DEFAULT_BOT_SPEC;
   let seed = 1;
   let filePath: string | undefined;
 
@@ -57,7 +60,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   }
 
   if (command === 'botmatch' && white === 'human') {
-    white = 'minimax:4';
+    white = DEFAULT_BOT_SPEC;
   }
 
   return {
@@ -79,9 +82,9 @@ export async function runCli(argv: readonly string[]): Promise<number> {
       process.stdout.write(
         [
           'Usage:',
-          '  play --rules <ukrainian|english> --white <human|random|minimax:N> --black <human|random|minimax:N>',
-          '  botmatch --rules <ukrainian|english> --white <bot> --black <bot> --seed <N>',
-          '  replay <pdn-file> [--rules <ukrainian|english>]',
+          '  play --rules <ukrainian|english|international> --white <human|random|minimax:N|iterative:MS> --black <human|random|minimax:N|iterative:MS>',
+          '  botmatch --rules <ukrainian|english|international> --white <bot> --black <bot> --seed <N>',
+          '  replay <pdn-file> [--rules <ukrainian|english|international>]',
         ].join('\n') + '\n',
       );
       return 0;
@@ -96,9 +99,16 @@ export async function runCli(argv: readonly string[]): Promise<number> {
         seed: parsed.seed,
       });
 
+      const statusText =
+        result.status.kind === 'win'
+          ? `${result.status.winner} wins`
+          : result.status.kind === 'draw'
+            ? `draw (${result.status.reason})`
+            : 'ongoing';
+
       process.stdout.write(renderBoard(result.game.position) + '\n');
       process.stdout.write(
-        `Moves played: ${result.moveList.length}\nStatus: ${JSON.stringify(result.status)}\n\n${result.pdn}`,
+        `Moves played: ${result.moveList.length}\nStatus: ${statusText}\n\n${result.pdn}`,
       );
       return 0;
     }

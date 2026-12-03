@@ -2,9 +2,13 @@ import { formatMove } from '../../notation/move-notation.js';
 import { formatGameAsPdn } from '../../notation/pdn/formatter.js';
 import { Game } from '../../rules/game.js';
 import { GameStatus, Rules } from '../../rules/types.js';
+import { IterativeBot } from '../../search/iterative-bot.js';
 import { MinimaxBot } from '../../search/minimax-bot.js';
 import { RandomBot } from '../../search/random-bot.js';
-import { Bot } from '../../search/types.js';
+import { Bot, DEFAULT_SEARCH_DEPTH } from '../../search/types.js';
+
+const MAX_CLI_SEARCH_DEPTH = 10;
+const DEFAULT_ITERATIVE_TIME_MS = 200;
 
 export interface BotMatchOptions {
   readonly rules: Rules;
@@ -31,10 +35,24 @@ export function createBotFromSpec(spec: string, seed: number = 1): Bot {
 
   if (normalized === 'minimax' || normalized.startsWith('minimax:')) {
     const parts = normalized.split(':');
-    const depth = parts[1] ? Number.parseInt(parts[1], 10) : 4;
-    return new MinimaxBot({
-      depth: Number.isNaN(depth) ? 4 : depth,
-    });
+    const parsedDepth = parts[1]
+      ? Number.parseInt(parts[1], 10)
+      : DEFAULT_SEARCH_DEPTH;
+    const depth = Number.isNaN(parsedDepth)
+      ? DEFAULT_SEARCH_DEPTH
+      : Math.min(MAX_CLI_SEARCH_DEPTH, Math.max(1, parsedDepth));
+    return new MinimaxBot({ depth });
+  }
+
+  if (normalized === 'iterative' || normalized.startsWith('iterative:')) {
+    const parts = normalized.split(':');
+    const parsedTime = parts[1]
+      ? Number.parseInt(parts[1], 10)
+      : DEFAULT_ITERATIVE_TIME_MS;
+    const timeMs = Number.isNaN(parsedTime)
+      ? DEFAULT_ITERATIVE_TIME_MS
+      : Math.max(10, parsedTime);
+    return new IterativeBot({ timeMs });
   }
 
   throw new Error(`Unknown bot specification '${spec}'`);
@@ -61,18 +79,22 @@ export function runBotMatch(options: BotMatchOptions): BotMatchResult {
 
   let finalStatus = game.status();
   if (finalStatus.kind === 'ongoing' && plies >= maxPlies) {
-    finalStatus = {
+    finalStatus = Object.freeze({
       kind: 'draw',
       reason: 'max-plies-exceeded',
-    };
+    });
   }
 
-  const pdn = formatGameAsPdn(game, {
-    Event: 'Bot Match',
-    White: options.whiteSpec,
-    Black: options.blackSpec,
-    Rules: options.rules.id,
-  });
+  const pdn = formatGameAsPdn(
+    game,
+    {
+      Event: 'Bot Match',
+      White: options.whiteSpec,
+      Black: options.blackSpec,
+      Rules: options.rules.id,
+    },
+    finalStatus,
+  );
 
   return {
     game,
@@ -81,4 +103,3 @@ export function runBotMatch(options: BotMatchOptions): BotMatchResult {
     pdn,
   };
 }
-

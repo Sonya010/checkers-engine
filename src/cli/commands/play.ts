@@ -57,8 +57,8 @@ export async function runPlaySession(
 
   const askLine = (promptText: string): Promise<string | null> => {
     output.write(promptText);
-    if (lineQueue.length > 0) {
-      const next = lineQueue.shift()!;
+    const next = lineQueue.shift();
+    if (next !== undefined) {
       return Promise.resolve(next);
     }
     if (streamClosed) {
