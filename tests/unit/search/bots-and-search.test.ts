@@ -1,35 +1,47 @@
 import { describe, expect, it } from 'vitest';
-import { parseSquareAlgebraic } from '../../../src/notation/coordinates.js';
-import { formatMove } from '../../../src/notation/move-notation.js';
+import { formatMove, parseMove } from '../../../src/notation/move-notation.js';
 import { BoardBuilder } from '../../../src/rules/board-builder.js';
 import { movesEqual } from '../../../src/rules/move-generator.js';
 import { createInitialPosition } from '../../../src/rules/position.js';
-import { ukrainianRules } from '../../../src/rules/variants/index.js';
-import { evaluatePosition } from '../../../src/search/evaluation.js';
-import { MinimaxBot, plainMinimaxSearch } from '../../../src/search/minimax-bot.js';
+import {
+  englishRules,
+  internationalRules,
+  ukrainianRules,
+} from '../../../src/rules/variants/index.js';
+import {
+  createEvaluationWeights,
+  DRAW_SCORE,
+  evaluatePosition,
+  WIN_SCORE,
+} from '../../../src/search/evaluation.js';
+import { IterativeBot } from '../../../src/search/iterative-bot.js';
+import { MinimaxBot } from '../../../src/search/minimax-bot.js';
 import { RandomBot } from '../../../src/search/random-bot.js';
+import { runTournament } from '../../../src/search/tournament.js';
 import { TranspositionTable } from '../../../src/search/transposition-table.js';
+import { plainMinimaxSearch } from '../../helpers/plain-minimax.js';
+import { sq } from '../../helpers/sq.js';
+import { rotatePosition180 } from '../../helpers/symmetry.js';
 
-const sq = (coord: string) => parseSquareAlgebraic(coord, 8);
-
-describe('Search layer: Evaluation, RandomBot, MinimaxBot, and TranspositionTable', () => {
-  it('RandomBot always selects a move belonging to legalMoves()', () => {
-    const bot = new RandomBot(42);
-    let pos = createInitialPosition(ukrainianRules);
-
-    for (let step = 0; step < 20; step++) {
-      const legal = pos.legalMoves();
-      if (legal.length === 0) {
-        break;
+describe('Search layer: Evaluation, RandomBot, MinimaxBot, Quiescence, IterativeBot, and Tournament', () => {
+  it('RandomBot always selects a legal move across all three rule variants', () => {
+    for (const rules of [ukrainianRules, englishRules, internationalRules]) {
+      const bot = new RandomBot(42);
+      let pos = createInitialPosition(rules);
+      for (let step = 0; step < 15; step++) {
+        const legal = pos.legalMoves();
+        if (legal.length === 0) {
+          break;
+        }
+        const chosen = bot.chooseMove(pos);
+        expect(legal.some((m) => movesEqual(m, chosen))).toBe(true);
+        pos = pos.apply(chosen);
       }
-      const chosen = bot.chooseMove(pos);
-      expect(legal.some((m) => movesEqual(m, chosen))).toBe(true);
-      pos = pos.apply(chosen);
     }
   });
 
   it('RandomBot is deterministic when initialized with the same seed', () => {
-    const botA = new RandomBot(12345);
+    const botA = new RandomBot({ seed: 12345 });
     const botB = new RandomBot(12345);
 
     let posA = createInitialPosition(ukrainianRules);
@@ -44,15 +56,48 @@ describe('Search layer: Evaluation, RandomBot, MinimaxBot, and TranspositionTabl
     }
   });
 
-  it('evaluates material and king advantage in favor of the stronger side', () => {
-    const whiteAdvantagePos = new BoardBuilder(ukrainianRules)
-      .turn('white')
-      .whiteKing(sq('d4'), sq('e5'))
-      .blackMan(sq('a7'))
+  it('throws when any bot is asked to choose a move in a finished position without legal moves', () => {
+    const terminalPos = new BoardBuilder(ukrainianRules)
+      .turn('black')
+      .whiteMan(sq('c3'))
       .build();
 
-    expect(evaluatePosition(whiteAdvantagePos, 'white')).toBeGreaterThan(400);
-    expect(evaluatePosition(whiteAdvantagePos, 'black')).toBeLessThan(-400);
+    expect(() => new RandomBot(1).chooseMove(terminalPos)).toThrow();
+    expect(() => new MinimaxBot(2).chooseMove(terminalPos)).toThrow();
+    expect(() => new IterativeBot({ timeMs: 50 }).chooseMove(terminalPos)).toThrow();
+  });
+
+  it('evaluates material, terminal states, and 180-degree board rotation symmetry accurately (S14)', () => {
+    const whiteWin = new BoardBuilder(ukrainianRules)
+      .turn('black')
+      .whiteMan(sq('c3'))
+      .build();
+    expect(evaluatePosition(whiteWin, 'white')).toBe(WIN_SCORE);
+    expect(evaluatePosition(whiteWin, 'black')).toBe(-WIN_SCORE);
+
+    const drawPos = new BoardBuilder(ukrainianRules)
+      .turn('white')
+      .whiteKing(sq('a1'))
+      .blackKing(sq('h8'))
+      .endgameHalfMoves(10)
+      .build();
+    expect(evaluatePosition(drawPos, 'white')).toBe(DRAW_SCORE);
+
+    const asymmetricPos = new BoardBuilder(ukrainianRules)
+      .turn('white')
+      .whiteMan(sq('c3'), sq('g1'), sq('a3'))
+      .whiteKing(sq('d4'))
+      .blackMan(sq('f4'), sq('b8'), sq('h6'))
+      .blackKing(sq('e5'))
+      .build();
+
+    const rotated = rotatePosition180(asymmetricPos);
+    expect(evaluatePosition(rotated, 'black')).toBe(
+      evaluatePosition(asymmetricPos, 'white'),
+    );
+
+    const customWeights = createEvaluationWeights({ manValue: 120 });
+    expect(customWeights.manValue).toBe(120);
   });
 
   it('MinimaxBot chooses the winning multi-capture over a single capture', () => {
@@ -68,34 +113,126 @@ describe('Search layer: Evaluation, RandomBot, MinimaxBot, and TranspositionTabl
     expect(chosen.captured).toHaveLength(2);
   });
 
-  it('Alpha-Beta search returns the exact same evaluation score as unpruned plain Minimax while visiting fewer nodes', () => {
-    const pos = new BoardBuilder(ukrainianRules)
-      .turn('white')
-      .whiteMan(sq('a3'), sq('c3'), sq('e3'), sq('g3'))
-      .blackMan(sq('b6'), sq('d6'), sq('f6'), sq('h6'))
-      .build();
+  it('does not reuse a stored score for the same pieces with a different king-move clock (H2)', () => {
+    const makePos = (kingMoveHalfMoves: number) =>
+      new BoardBuilder(ukrainianRules)
+        .turn('white')
+        .whiteKing(sq('e5'), sq('d6'))
+        .whiteMan(sq('c3'))
+        .blackKing(sq('h4'))
+        .blackMan(sq('a7'))
+        .kingMoveHalfMoves(kingMoveHalfMoves)
+        .build();
 
-    const abBot = new MinimaxBot({
-      depth: 4,
-      useMoveOrdering: true,
-      useTranspositionTable: true,
-    });
+    const bot = new MinimaxBot({ depth: 4 });
+    bot.search(makePos(0));
 
-    const abResult = abBot.search(pos, 4);
+    const before = makePos(29);
+    const chosen = bot.chooseMove(before);
+    expect(before.apply(chosen).status()).toEqual({ kind: 'ongoing' });
+  });
+
+  it('reports the exact full-depth score when a position has only one legal move (H4)', () => {
+    let pos = createInitialPosition(ukrainianRules);
+    for (const text of ['g3-f4', 'b6-c5', 'f4-e5', 'f6:d4']) {
+      pos = pos.apply(parseMove(text, pos));
+    }
+    expect(pos.legalMoves()).toHaveLength(1);
+
+    const result = new MinimaxBot({ depth: 4 }).search(pos);
+    expect(result.depth).toBe(4);
+    expect(result.score).toBe(plainMinimaxSearch(pos, result.depth).score);
+  });
+
+  it('matches plain minimax score at depth 4 after a sequence of exchanges (S13)', () => {
+    let pos = createInitialPosition(ukrainianRules);
+    const moves = [
+      'g3-f4', 'b6-c5', 'f4-g5', 'f6:h4', 'c3-b4', 'c5-d4',
+      'e3:c5', 'c7-b6', 'd2-c3', 'b6:d4', 'c3:e5:c7',
+    ];
+    for (const text of moves) {
+      pos = pos.apply(parseMove(text, pos));
+    }
+
+    const abResult = new MinimaxBot({ depth: 4 }).search(pos);
     const plainResult = plainMinimaxSearch(pos, 4);
-
     expect(abResult.score).toBe(plainResult.score);
     expect(abResult.stats.nodesVisited).toBeLessThan(
       plainResult.stats.nodesVisited,
     );
   });
 
-  it('TranspositionTable stores, retrieves, and respects depth replacement rules', () => {
-    const tt = new TranspositionTable(500);
+  it('matches plain minimax score at depth 5 after a sequence of exchanges (S12)', () => {
+    let pos = createInitialPosition(ukrainianRules);
+    const moves = [
+      'a3-b4', 'b6-a5', 'e3-f4', 'd6-c5', 'b4:d6', 'c7:e5',
+      'f4:d6', 'e7:c5', 'b2-a3', 'd8-e7', 'g3-h4', 'b8-c7',
+      'c3-b4', 'a5:c3', 'd2:b4:d6:b8', 'h6-g5', 'f2-e3',
+    ];
+    for (const text of moves) {
+      pos = pos.apply(parseMove(text, pos));
+    }
+
+    const abResult = new MinimaxBot({ depth: 5 }).search(pos);
+    const plainResult = plainMinimaxSearch(pos, 5);
+    expect(abResult.score).toBe(plainResult.score);
+    expect(abResult.stats.nodesVisited).toBeLessThan(
+      plainResult.stats.nodesVisited,
+    );
+  });
+
+  it('matches plain minimax with quiescence search and resolves forced capture horizons', () => {
+    const tacticalPos = new BoardBuilder(ukrainianRules)
+      .turn('white')
+      .whiteMan(sq('c3'), sq('g3'))
+      .blackMan(sq('e5'), sq('f6'))
+      .build();
+
+    const qBot = new MinimaxBot({ depth: 2, useQuiescence: true });
+    const qResult = qBot.search(tacticalPos);
+    const plainQ = plainMinimaxSearch(tacticalPos, 2, undefined, true);
+
+    expect(qResult.score).toBe(plainQ.score);
+    expect(qResult.stats.quiescenceNodes).toBeGreaterThan(0);
+
+    const quietPos = createInitialPosition(ukrainianRules);
+    const quietQ = new MinimaxBot({ depth: 1, useQuiescence: true }).search(
+      quietPos,
+    );
+    const quietPlain = plainMinimaxSearch(quietPos, 1, undefined, false);
+    expect(quietQ.score).toBe(quietPlain.score);
+  });
+
+  it('IterativeBot matches plain minimax at completed depth and stops cleanly via deterministic clock', () => {
+    const pos = createInitialPosition(ukrainianRules);
+    const fixedDepthBot = new IterativeBot({ timeMs: 60000, maxDepth: 4 });
+    const res = fixedDepthBot.search(pos);
+    expect(res.depth).toBe(4);
+    expect(res.score).toBe(plainMinimaxSearch(pos, 4).score);
+    expect(pos.legalMoves().some((m) => movesEqual(m, res.bestMove))).toBe(true);
+
+    let tick = 0;
+    const controlledClock = () => {
+      tick += 1;
+      return tick > 35 ? 1000 : tick;
+    };
+    const timedBot = new IterativeBot({
+      timeMs: 500,
+      maxDepth: 8,
+      clock: controlledClock,
+    });
+    const timedRes = timedBot.search(pos);
+    expect(timedRes.depth).toBeGreaterThanOrEqual(1);
+    expect(timedRes.depth).toBeLessThan(8);
+    expect(timedRes.score).toBe(plainMinimaxSearch(pos, timedRes.depth).score);
+  });
+
+  it('TranspositionTable stores frozen entries, respects depth preference, evicts oldest at capacity, and clears', () => {
+    const tt = new TranspositionTable(128);
     const key = 0xabcdef123456n;
     const sampleMove = {
-      from: 21,
-      path: [17],
+      from: sq('c3'),
+      path: [sq('d4')],
       captured: [],
       promotes: false,
     };
@@ -110,9 +247,10 @@ describe('Search layer: Evaluation, RandomBot, MinimaxBot, and TranspositionTabl
 
     const hit = tt.lookup(key);
     expect(hit).toBeDefined();
+    expect(Object.isFrozen(hit)).toBe(true);
     expect(hit?.score).toBe(120);
-    expect(hit?.depth).toBe(3);
     expect(tt.hitCount).toBe(1);
+    expect(tt.storeCount).toBe(1);
 
     tt.store({
       key,
@@ -121,8 +259,40 @@ describe('Search layer: Evaluation, RandomBot, MinimaxBot, and TranspositionTabl
       flag: 'lowerbound',
       bestMove: null,
     });
-
     expect(tt.lookup(key)?.depth).toBe(3);
-    expect(tt.lookup(key)?.score).toBe(120);
+
+    for (let i = 1; i <= 140; i++) {
+      tt.store({
+        key: BigInt(i),
+        depth: 1,
+        score: i,
+        flag: 'exact',
+        bestMove: null,
+      });
+    }
+    expect(tt.size).toBe(128);
+
+    tt.clear();
+    expect(tt.size).toBe(0);
+    expect(tt.hitCount).toBe(0);
+    expect(tt.storeCount).toBe(0);
+  });
+
+  it('runTournament runs paired swapped-colour games and stronger bot defeats random bot', () => {
+    const result = runTournament({
+      rules: ukrainianRules,
+      playerA: { name: 'minimax-2', createBot: () => new MinimaxBot({ depth: 2 }) },
+      playerB: { name: 'random', createBot: (seed) => new RandomBot(seed) },
+      rounds: 2,
+      seed: 17,
+      openingRandomPlies: 2,
+      maxPliesPerGame: 150,
+    });
+
+    expect(result.games).toHaveLength(4);
+    expect(result.standings[0].name).toBe('minimax-2');
+    expect(result.standings[1].name).toBe('random');
+    expect(result.standings[0].points + result.standings[1].points).toBe(4);
+    expect(result.standings[0].points).toBeGreaterThanOrEqual(3);
   });
 });

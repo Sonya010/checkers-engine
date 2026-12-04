@@ -1,13 +1,13 @@
-import { getBoardGeometry } from './board.js';
-import { createCustomPosition, oppositeColor } from './position.js';
-import { Move, Piece, Position, Square } from './types.js';
+import { getBoardGeometry } from '../../src/rules/board.js';
+import { createCustomPosition, oppositeColor } from '../../src/rules/position.js';
+import { BoardSize, Move, Piece, Position, Square } from '../../src/rules/types.js';
 
-export function rotateSquare180(sq: Square, boardSize: 8 | 10): Square {
+export function rotateSquare180(sq: Square, boardSize: BoardSize): Square {
   const geometry = getBoardGeometry(boardSize);
   return geometry.squareCount - 1 - sq;
 }
 
-export function rotateMove180(move: Move, boardSize: 8 | 10): Move {
+export function rotateMove180(move: Move, boardSize: BoardSize): Move {
   return {
     from: rotateSquare180(move.from, boardSize),
     path: move.path.map((sq) => rotateSquare180(sq, boardSize)),
@@ -39,6 +39,7 @@ export function rotatePosition180(position: Position): Position {
     rules: position.rules,
     pieces: rotatedPieces,
     turn: oppositeColor(position.turn),
+    kingMoveHalfMoves: position.kingMoveHalfMoves,
+    endgameHalfMoves: position.endgameHalfMoves,
   });
 }
-
