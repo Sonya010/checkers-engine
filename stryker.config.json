@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "vitest",
+  "coverageAnalysis": "perTest",
+  "concurrency": 8,
+  "timeoutMS": 3000,
+  "timeoutFactor": 1.5,
+  "incremental": true,
+  "incrementalFile": "stryker-incremental.json",
+  "reporters": [
+    "html",
+    "json",
+    "clear-text",
+    "progress"
+  ],
+  "mutate": [
+    "src/rules/**/*.ts",
+    "src/notation/**/*.ts",
+    "src/search/**/*.ts",
+    "!src/rules/index.ts",
+    "!src/notation/index.ts",
+    "!src/search/index.ts"
+  ]
+}
