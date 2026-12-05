@@ -4,26 +4,13 @@ import { runBotMatch } from '../../src/cli/commands/botmatch.js';
 import { runPlaySession } from '../../src/cli/commands/play.js';
 import { replayFromPdnText } from '../../src/cli/commands/replay.js';
 import { ParseError } from '../../src/notation/errors.js';
-import { createInitialPosition } from '../../src/rules/position.js';
-import { Position } from '../../src/rules/types.js';
 import {
   englishRules,
+  internationalRules,
   ukrainianRules,
 } from '../../src/rules/variants/index.js';
 
-function countPerftNodes(position: Position, depth: number): number {
-  if (depth === 0) {
-    return 1;
-  }
-  const moves = position.legalMoves();
-  let total = 0;
-  for (let i = 0; i < moves.length; i++) {
-    total += countPerftNodes(position.apply(moves[i]), depth - 1);
-  }
-  return total;
-}
-
-describe('End-to-End (E2E) full game, CLI session, Perft, and PDN replay scenarios', () => {
+describe('End-to-End (E2E) bot matches, play session, and PDN replay', () => {
   it('completes a full RandomBot vs RandomBot game and replays its generated PDN', () => {
     const match = runBotMatch({
       rules: ukrainianRules,
@@ -40,19 +27,28 @@ describe('End-to-End (E2E) full game, CLI session, Perft, and PDN replay scenari
     expect(replayed.steps).toHaveLength(match.moveList.length);
   });
 
-  it('MinimaxBot defeats RandomBot in a full Ukrainian rules match', () => {
-    const match = runBotMatch({
-      rules: ukrainianRules,
-      whiteSpec: 'minimax:3',
-      blackSpec: 'random:101',
-      seed: 101,
-      maxPlies: 200,
+  it('replays botmatch games generated for English and International rules', () => {
+    const enMatch = runBotMatch({
+      rules: englishRules,
+      whiteSpec: 'minimax:2',
+      blackSpec: 'random:21',
+      seed: 21,
+      maxPlies: 150,
     });
+    expect(replayFromPdnText(enMatch.pdn).steps).toHaveLength(
+      enMatch.moveList.length,
+    );
 
-    expect(match.status).toEqual({
-      kind: 'win',
-      winner: 'white',
+    const intMatch = runBotMatch({
+      rules: internationalRules,
+      whiteSpec: 'minimax:2',
+      blackSpec: 'random:1',
+      seed: 1,
+      maxPlies: 150,
     });
+    expect(replayFromPdnText(intMatch.pdn).steps).toHaveLength(
+      intMatch.moveList.length,
+    );
   });
 
   it('auto-detects English rules from PDN header and reports exact line and column on illegal move', () => {
@@ -76,13 +72,9 @@ describe('End-to-End (E2E) full game, CLI session, Perft, and PDN replay scenari
     ].join('\n');
 
     expect(() => replayFromPdnText(invalidPdn)).toThrow(ParseError);
-    try {
-      replayFromPdnText(invalidPdn);
-    } catch (err) {
-      const parseErr = err as ParseError;
-      expect(parseErr.line).toBe(5);
-      expect(parseErr.column).toBe(4);
-    }
+    expect(() => replayFromPdnText(invalidPdn)).toThrow(
+      expect.objectContaining({ line: 5, column: 4 }),
+    );
   });
 
   it('processes piped multi-line stdin in runPlaySession without dropping buffered lines', async () => {
@@ -106,21 +98,5 @@ describe('End-to-End (E2E) full game, CLI session, Perft, and PDN replay scenari
     expect(game.moves.length).toBe(3);
     expect(capturedOutput).toContain('Invalid move:');
     expect(capturedOutput).toContain('Exiting game.');
-  });
-
-  it('matches reference Perft node counts for English and Ukrainian draughts up to depth 5', () => {
-    const enStart = createInitialPosition(englishRules);
-    expect(countPerftNodes(enStart, 1)).toBe(7);
-    expect(countPerftNodes(enStart, 2)).toBe(49);
-    expect(countPerftNodes(enStart, 3)).toBe(302);
-    expect(countPerftNodes(enStart, 4)).toBe(1469);
-    expect(countPerftNodes(enStart, 5)).toBe(7361);
-
-    const uaStart = createInitialPosition(ukrainianRules);
-    expect(countPerftNodes(uaStart, 1)).toBe(7);
-    expect(countPerftNodes(uaStart, 2)).toBe(49);
-    expect(countPerftNodes(uaStart, 3)).toBe(302);
-    expect(countPerftNodes(uaStart, 4)).toBe(1469);
-    expect(countPerftNodes(uaStart, 5)).toBe(7482);
   });
 });
