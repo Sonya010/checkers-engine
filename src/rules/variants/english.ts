@@ -3,6 +3,7 @@ import { Rules } from '../types.js';
 export const englishRules: Rules = Object.freeze({
   id: 'english',
   boardSize: 8,
+  coordinateFormat: 'numeric',
   firstMover: 'black',
   menCaptureBackward: false,
   kingsFly: false,
@@ -11,10 +12,5 @@ export const englishRules: Rules = Object.freeze({
   draw: Object.freeze({
     occurrencesForDraw: 3,
     kingMovesWithoutCaptureLimit: 40,
-    endgame: Object.freeze({
-      enabled: false,
-      singleKingVsOneKingLimit: 40,
-      singleKingVsTwoOrFewerLimit: 40,
-    }),
   }),
 });

@@ -128,4 +128,19 @@ describe('MoveGenerator capture rules', () => {
       expect(new Set(m.captured).size).toBe(4);
     }
   });
+
+  it('stops a flying king ray before an already-captured piece even when another enemy sits behind it', () => {
+    const pos = new BoardBuilder(ukrainianRules)
+      .turn('white')
+      .whiteKing(sq('a1'))
+      .blackMan(sq('c3'), sq('d6'), sq('b6'), sq('d2'))
+      .build();
+
+    const moves = pos.legalMoves();
+    const formatted = moves.map((m) => formatMove(m, ukrainianRules));
+    expect(formatted).toContain('a1:e5:c7:a5');
+    for (const m of moves) {
+      expect(m.captured).not.toContain(sq('d2'));
+    }
+  });
 });

@@ -3,6 +3,7 @@ import { Rules } from '../types.js';
 export const ukrainianRules: Rules = Object.freeze({
   id: 'ukrainian',
   boardSize: 8,
+  coordinateFormat: 'algebraic',
   firstMover: 'white',
   menCaptureBackward: true,
   kingsFly: true,
@@ -16,6 +17,8 @@ export const ukrainianRules: Rules = Object.freeze({
       singleKingVsOneKingLimit: 5,
       singleKingVsTwoOrFewerLimit: 5,
       singleKingVsThreeLimit: 15,
+      threeLimitRequiresThreeKings: true,
+      capturesContinueLimit: false,
     }),
   }),
 });

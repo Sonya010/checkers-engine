@@ -2,6 +2,8 @@ export type Color = 'white' | 'black';
 
 export type BoardSize = 8 | 10;
 
+export type CoordinateFormat = 'algebraic' | 'numeric';
+
 export type Square = number;
 
 export type Direction = 0 | 1 | 2 | 3;
@@ -26,6 +28,8 @@ export interface EndgameDrawConfig {
   readonly singleKingVsOneKingLimit: number;
   readonly singleKingVsTwoOrFewerLimit: number;
   readonly singleKingVsThreeLimit?: number;
+  readonly threeLimitRequiresThreeKings?: boolean;
+  readonly capturesContinueLimit?: boolean;
 }
 
 /**
@@ -49,6 +53,7 @@ export type PromotionDuringCapture =
 export interface Rules {
   readonly id: VariantId;
   readonly boardSize: BoardSize;
+  readonly coordinateFormat: CoordinateFormat;
   readonly firstMover: Color;
   readonly menCaptureBackward: boolean;
   readonly kingsFly: boolean;
@@ -88,16 +93,16 @@ export interface MaterialCount {
 }
 
 /**
- * `repetitionKey` (aliased by `key`) hashes pieces and side to move; `searchKey` also incorporates draw-clock proximity to limits.
+ * `repetitionKey` hashes pieces and side to move; `searchKey` incorporates draw-clock proximity to limits up to the default cap, and `searchKeyWithCap` computes the search key for a caller-specified cap.
  */
 export interface Position {
   readonly rules: Rules;
   readonly turn: Color;
-  readonly key: bigint;
   readonly repetitionKey: bigint;
   readonly searchKey: bigint;
   readonly kingMoveHalfMoves: number;
   readonly endgameHalfMoves: number;
+  searchKeyWithCap(cap: number): bigint;
   pieceAt(sq: Square): Piece | null;
   legalMoves(): readonly Move[];
   apply(move: Move): Position;

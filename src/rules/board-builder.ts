@@ -1,6 +1,9 @@
 import { getBoardGeometry } from './board.js';
 import { InvalidPositionError } from './errors.js';
-import { createCustomPosition } from './position.js';
+import {
+  createCustomPosition,
+  validateAndFreezeRules,
+} from './position.js';
 import { Color, Piece, Position, Rules, Square } from './types.js';
 
 export class BoardBuilder {
@@ -11,8 +14,8 @@ export class BoardBuilder {
   private endgameClock: number = 0;
 
   constructor(rules: Rules) {
-    this.rules = rules;
-    this.currentTurn = rules.firstMover;
+    this.rules = validateAndFreezeRules(rules);
+    this.currentTurn = this.rules.firstMover;
   }
 
   turn(color: Color): this {

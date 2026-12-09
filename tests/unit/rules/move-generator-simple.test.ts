@@ -22,11 +22,11 @@ describe('MoveGenerator quiet moves', () => {
     expect(enMoves.every((m) => m.captured.length === 0)).toBe(true);
   });
 
-  it('blocks quiet moves when adjacent squares are occupied by friendly or enemy pieces', () => {
+  it('blocks quiet moves when an adjacent square is occupied by a friendly piece', () => {
     const pos = new BoardBuilder(ukrainianRules)
       .turn('white')
       .whiteMan(sq('c3'), sq('b4'))
-      .blackMan(sq('f4'))
+      .blackMan(sq('h8'))
       .build();
 
     const movesFromC3 = pos
@@ -34,6 +34,20 @@ describe('MoveGenerator quiet moves', () => {
       .filter((m) => m.from === sq('c3'))
       .map((m) => formatMove(m, ukrainianRules));
     expect(movesFromC3).toEqual(['c3-d4']);
+  });
+
+  it('blocks quiet moves when an adjacent square holds an uncapturable enemy piece', () => {
+    const pos = new BoardBuilder(ukrainianRules)
+      .turn('white')
+      .whiteMan(sq('c3'))
+      .blackMan(sq('d4'), sq('e5'))
+      .build();
+
+    const movesFromC3 = pos
+      .legalMoves()
+      .filter((m) => m.from === sq('c3'))
+      .map((m) => formatMove(m, ukrainianRules));
+    expect(movesFromC3).toEqual(['c3-b4']);
   });
 
   it('generates long diagonal slides for flying kings and stops before blocking pieces', () => {

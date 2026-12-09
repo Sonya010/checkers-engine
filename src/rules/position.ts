@@ -5,6 +5,7 @@ import {
   Color,
   DrawReason,
   DrawRules,
+  EndgameDrawConfig,
   GameStatus,
   MaterialCount,
   Move,
@@ -17,6 +18,7 @@ import {
   computePositionKey,
   computeSearchKey,
   defaultZobristTable,
+  SEARCH_CLOCK_CAP,
 } from './zobrist.js';
 
 export function oppositeColor(color: Color): Color {
@@ -38,6 +40,7 @@ interface PositionInit {
   readonly kingMoveHalfMoves: number;
   readonly endgameHalfMoves: number;
   readonly repetitionKey?: bigint;
+  readonly materialSummary?: MaterialCount;
   readonly generator?: MoveGenerator;
 }
 
@@ -45,6 +48,165 @@ const WHITE_MAN: Piece = Object.freeze({ color: 'white', kind: 'man' });
 const WHITE_KING: Piece = Object.freeze({ color: 'white', kind: 'king' });
 const BLACK_MAN: Piece = Object.freeze({ color: 'black', kind: 'man' });
 const BLACK_KING: Piece = Object.freeze({ color: 'black', kind: 'king' });
+const EMPTY_MOVES: readonly Move[] = Object.freeze([]);
+const validatedFrozenRules = new WeakSet<Rules>();
+
+function assertPositiveIntegerRule(value: number, fieldName: string): void {
+  if (!Number.isInteger(value) || value < 1) {
+    throw new InvalidPositionError(
+      `Invalid ${fieldName}: expected a positive integer, got ${value}`,
+    );
+  }
+}
+
+export function validateAndFreezeRules(rules: Rules): Rules {
+  if (validatedFrozenRules.has(rules)) {
+    return rules;
+  }
+
+  if (rules.boardSize !== 8 && rules.boardSize !== 10) {
+    throw new InvalidPositionError(
+      `Invalid rules.boardSize: expected 8 or 10, got ${String(rules.boardSize)}`,
+    );
+  }
+  if (
+    rules.coordinateFormat !== 'algebraic' &&
+    rules.coordinateFormat !== 'numeric'
+  ) {
+    throw new InvalidPositionError(
+      `Invalid rules.coordinateFormat: expected 'algebraic' or 'numeric', got ${String(rules.coordinateFormat)}`,
+    );
+  }
+  if (rules.firstMover !== 'white' && rules.firstMover !== 'black') {
+    throw new InvalidPositionError(
+      `Invalid rules.firstMover: expected 'white' or 'black', got ${String(rules.firstMover)}`,
+    );
+  }
+  if (typeof rules.menCaptureBackward !== 'boolean') {
+    throw new InvalidPositionError(
+      `Invalid rules.menCaptureBackward: expected boolean`,
+    );
+  }
+  if (typeof rules.kingsFly !== 'boolean') {
+    throw new InvalidPositionError(`Invalid rules.kingsFly: expected boolean`);
+  }
+  if (rules.captureChoice !== 'any' && rules.captureChoice !== 'maximum') {
+    throw new InvalidPositionError(
+      `Invalid rules.captureChoice: expected 'any' or 'maximum', got ${String(rules.captureChoice)}`,
+    );
+  }
+  if (
+    rules.promotionDuringCapture !== 'continue-as-king' &&
+    rules.promotionDuringCapture !== 'ends-move' &&
+    rules.promotionDuringCapture !== 'stay-man-if-continues'
+  ) {
+    throw new InvalidPositionError(
+      `Invalid rules.promotionDuringCapture: got ${String(rules.promotionDuringCapture)}`,
+    );
+  }
+
+  assertPositiveIntegerRule(
+    rules.draw.occurrencesForDraw,
+    'rules.draw.occurrencesForDraw',
+  );
+  assertPositiveIntegerRule(
+    rules.draw.kingMovesWithoutCaptureLimit,
+    'rules.draw.kingMovesWithoutCaptureLimit',
+  );
+
+  const endgame = rules.draw.endgame;
+  if (endgame !== undefined) {
+    if (typeof endgame.enabled !== 'boolean') {
+      throw new InvalidPositionError(
+        'Invalid rules.draw.endgame.enabled: expected boolean',
+      );
+    }
+    if (endgame.enabled) {
+      assertPositiveIntegerRule(
+        endgame.singleKingVsOneKingLimit,
+        'rules.draw.endgame.singleKingVsOneKingLimit',
+      );
+      assertPositiveIntegerRule(
+        endgame.singleKingVsTwoOrFewerLimit,
+        'rules.draw.endgame.singleKingVsTwoOrFewerLimit',
+      );
+      if (endgame.singleKingVsThreeLimit !== undefined) {
+        assertPositiveIntegerRule(
+          endgame.singleKingVsThreeLimit,
+          'rules.draw.endgame.singleKingVsThreeLimit',
+        );
+      }
+      if (
+        endgame.threeLimitRequiresThreeKings !== undefined &&
+        typeof endgame.threeLimitRequiresThreeKings !== 'boolean'
+      ) {
+        throw new InvalidPositionError(
+          'Invalid rules.draw.endgame.threeLimitRequiresThreeKings: expected boolean',
+        );
+      }
+      if (
+        endgame.capturesContinueLimit !== undefined &&
+        typeof endgame.capturesContinueLimit !== 'boolean'
+      ) {
+        throw new InvalidPositionError(
+          'Invalid rules.draw.endgame.capturesContinueLimit: expected boolean',
+        );
+      }
+    }
+  }
+
+  const alreadyDeepFrozen =
+    Object.isFrozen(rules) &&
+    Object.isFrozen(rules.draw) &&
+    (endgame === undefined || Object.isFrozen(endgame));
+
+  if (alreadyDeepFrozen) {
+    validatedFrozenRules.add(rules);
+    return rules;
+  }
+
+  const frozenEndgame: EndgameDrawConfig | undefined =
+    endgame === undefined
+      ? undefined
+      : Object.freeze({
+          enabled: endgame.enabled,
+          singleKingVsOneKingLimit: endgame.singleKingVsOneKingLimit,
+          singleKingVsTwoOrFewerLimit: endgame.singleKingVsTwoOrFewerLimit,
+          ...(endgame.singleKingVsThreeLimit !== undefined
+            ? { singleKingVsThreeLimit: endgame.singleKingVsThreeLimit }
+            : {}),
+          ...(endgame.threeLimitRequiresThreeKings !== undefined
+            ? {
+                threeLimitRequiresThreeKings:
+                  endgame.threeLimitRequiresThreeKings,
+              }
+            : {}),
+          ...(endgame.capturesContinueLimit !== undefined
+            ? { capturesContinueLimit: endgame.capturesContinueLimit }
+            : {}),
+        });
+
+  const frozenDraw: DrawRules = Object.freeze({
+    occurrencesForDraw: rules.draw.occurrencesForDraw,
+    kingMovesWithoutCaptureLimit: rules.draw.kingMovesWithoutCaptureLimit,
+    ...(frozenEndgame !== undefined ? { endgame: frozenEndgame } : {}),
+  });
+
+  const frozenRules: Rules = Object.freeze({
+    id: rules.id,
+    boardSize: rules.boardSize,
+    coordinateFormat: rules.coordinateFormat,
+    firstMover: rules.firstMover,
+    menCaptureBackward: rules.menCaptureBackward,
+    kingsFly: rules.kingsFly,
+    captureChoice: rules.captureChoice,
+    promotionDuringCapture: rules.promotionDuringCapture,
+    draw: frozenDraw,
+  });
+
+  validatedFrozenRules.add(frozenRules);
+  return frozenRules;
+}
 
 function canonicalPiece(piece: Piece): Piece {
   if (piece.color === 'white') {
@@ -118,10 +280,19 @@ export function resolveEndgameHalfMovesLimit(
   }
 
   if (endgame.singleKingVsThreeLimit !== undefined) {
-    if (whiteIsLoneKing && material.blackKings >= 1 && material.blackTotal === 3) {
+    const minKingsForThree = endgame.threeLimitRequiresThreeKings ? 3 : 1;
+    if (
+      whiteIsLoneKing &&
+      material.blackKings >= minKingsForThree &&
+      material.blackTotal === 3
+    ) {
       return endgame.singleKingVsThreeLimit * 2;
     }
-    if (blackIsLoneKing && material.whiteKings >= 1 && material.whiteTotal === 3) {
+    if (
+      blackIsLoneKing &&
+      material.whiteKings >= minKingsForThree &&
+      material.whiteTotal === 3
+    ) {
       return endgame.singleKingVsThreeLimit * 2;
     }
   }
@@ -162,15 +333,18 @@ class PositionImpl implements Position {
   readonly kingMoveHalfMoves: number;
   readonly endgameHalfMoves: number;
 
-  private readonly pieces: readonly (Piece | null)[];
-  private readonly materialSummary: MaterialCount;
-  private readonly generator: MoveGenerator;
-  private cachedLegalMoves: readonly Move[] | null = null;
-  private cachedStatus: GameStatus | null = null;
+  readonly #pieces: readonly (Piece | null)[];
+  readonly #materialSummary: MaterialCount;
+  readonly #generator: MoveGenerator;
+  readonly #kingRemainingHalfMoves: number;
+  readonly #endgameRemainingHalfMoves: number | null;
+  #cachedLegalMoves: readonly Move[] | null = null;
+  #cachedStatus: GameStatus | null = null;
 
   constructor(init: PositionInit) {
-    this.rules = init.rules;
-    this.pieces = Object.freeze(
+    const frozenRules = validateAndFreezeRules(init.rules);
+    this.rules = frozenRules;
+    this.#pieces = Object.freeze(
       init.pieces.map((p) => (p === null ? null : canonicalPiece(p))),
     );
     this.turn = init.turn;
@@ -178,58 +352,75 @@ class PositionImpl implements Position {
     this.endgameHalfMoves = init.endgameHalfMoves;
     this.repetitionKey =
       init.repetitionKey ??
-      computePositionKey(this.pieces, init.turn, defaultZobristTable);
-    this.materialSummary = countMaterial(this.pieces);
-    this.generator = init.generator ?? new MoveGenerator(init.rules);
+      computePositionKey(this.#pieces, init.turn, defaultZobristTable);
+    this.#materialSummary = init.materialSummary ?? countMaterial(this.#pieces);
+    this.#generator = init.generator ?? new MoveGenerator(frozenRules);
 
-    const kingLimitHalfMoves = init.rules.draw.kingMovesWithoutCaptureLimit * 2;
-    const kingRemaining = kingLimitHalfMoves - init.kingMoveHalfMoves;
+    const kingLimitHalfMoves =
+      frozenRules.draw.kingMovesWithoutCaptureLimit * 2;
+    this.#kingRemainingHalfMoves = kingLimitHalfMoves - init.kingMoveHalfMoves;
     const endgameLimitHalfMoves = resolveEndgameHalfMovesLimit(
-      this.materialSummary,
-      init.rules.draw,
+      this.#materialSummary,
+      frozenRules.draw,
     );
-    const endgameRemaining =
+    this.#endgameRemainingHalfMoves =
       endgameLimitHalfMoves === null
         ? null
         : endgameLimitHalfMoves - init.endgameHalfMoves;
 
     this.searchKey = computeSearchKey(
       this.repetitionKey,
-      kingRemaining,
-      endgameRemaining,
+      this.#kingRemainingHalfMoves,
+      this.#endgameRemainingHalfMoves,
       defaultZobristTable,
+    );
+
+    Object.freeze(this);
+  }
+
+  searchKeyWithCap(cap: number): bigint {
+    if (!Number.isInteger(cap) || cap < 1) {
+      throw new RangeError(
+        `Search clock cap must be a positive integer, got ${cap}`,
+      );
+    }
+    if (cap === SEARCH_CLOCK_CAP) {
+      return this.searchKey;
+    }
+    return computeSearchKey(
+      this.repetitionKey,
+      this.#kingRemainingHalfMoves,
+      this.#endgameRemainingHalfMoves,
+      defaultZobristTable,
+      cap,
     );
   }
 
-  get key(): bigint {
-    return this.repetitionKey;
-  }
-
   pieceAt(sq: Square): Piece | null {
-    if (sq < 0 || sq >= this.pieces.length) {
+    if (!Number.isInteger(sq) || sq < 0 || sq >= this.#pieces.length) {
       return null;
     }
-    return this.pieces[sq];
+    return this.#pieces[sq];
   }
 
   legalMoves(): readonly Move[] {
-    if (this.cachedLegalMoves === null) {
+    if (this.#cachedLegalMoves === null) {
       const drawReason = resolveDrawReason(
-        this.materialSummary,
+        this.#materialSummary,
         this.kingMoveHalfMoves,
         this.endgameHalfMoves,
         this.rules.draw,
       );
       if (drawReason !== null) {
-        this.cachedLegalMoves = Object.freeze([]);
+        this.#cachedLegalMoves = EMPTY_MOVES;
       } else {
-        this.cachedLegalMoves = this.generator.generateLegalMoves(
-          this.pieces,
+        this.#cachedLegalMoves = this.#generator.generateLegalMoves(
+          this.#pieces,
           this.turn,
         );
       }
     }
-    return this.cachedLegalMoves;
+    return this.#cachedLegalMoves;
   }
 
   apply(move: Move): Position {
@@ -249,8 +440,14 @@ class PositionImpl implements Position {
       );
     }
 
-    const movingPiece = this.pieces[matchedMove.from]!;
-    const nextPieces: (Piece | null)[] = [...this.pieces];
+    const movingPiece = this.#pieces[matchedMove.from];
+    if (movingPiece === null) {
+      throw new InvalidPositionError(
+        `Move from ${matchedMove.from} via [${matchedMove.path.join(', ')}] starts on an empty square`,
+      );
+    }
+
+    const nextPieces: (Piece | null)[] = [...this.#pieces];
     let nextRepetitionKey = this.repetitionKey;
 
     nextPieces[matchedMove.from] = null;
@@ -261,7 +458,12 @@ class PositionImpl implements Position {
 
     for (let c = 0; c < matchedMove.captured.length; c++) {
       const capSq = matchedMove.captured[c];
-      const capPiece = nextPieces[capSq]!;
+      const capPiece = nextPieces[capSq];
+      if (capPiece === null) {
+        throw new InvalidPositionError(
+          `Move from ${matchedMove.from} via [${matchedMove.path.join(', ')}] captures an empty square ${capSq}`,
+        );
+      }
       nextRepetitionKey ^= defaultZobristTable.getPieceKey(capSq, capPiece);
       nextPieces[capSq] = null;
     }
@@ -287,13 +489,31 @@ class PositionImpl implements Position {
       ? this.kingMoveHalfMoves + 1
       : 0;
 
-    const wasEndgame =
-      resolveEndgameHalfMovesLimit(this.materialSummary, this.rules.draw) !==
-      null;
-    const nextEndgameHalfMoves =
-      wasEndgame && matchedMove.captured.length === 0 && !matchedMove.promotes
-        ? this.endgameHalfMoves + 1
-        : 0;
+    const nextMaterial = countMaterial(nextPieces);
+    const prevEndgameLimit = resolveEndgameHalfMovesLimit(
+      this.#materialSummary,
+      this.rules.draw,
+    );
+    const nextEndgameLimit = resolveEndgameHalfMovesLimit(
+      nextMaterial,
+      this.rules.draw,
+    );
+    const capturesContinueEndgame =
+      this.rules.draw.endgame?.capturesContinueLimit === true;
+
+    let nextEndgameHalfMoves = 0;
+    if (prevEndgameLimit !== null && !matchedMove.promotes) {
+      if (matchedMove.captured.length === 0) {
+        nextEndgameHalfMoves = this.endgameHalfMoves + 1;
+      } else if (capturesContinueEndgame && nextEndgameLimit !== null) {
+        const prevRemaining = Math.max(
+          0,
+          prevEndgameLimit - (this.endgameHalfMoves + 1),
+        );
+        const nextRemaining = Math.min(prevRemaining, nextEndgameLimit);
+        nextEndgameHalfMoves = nextEndgameLimit - nextRemaining;
+      }
+    }
 
     return new PositionImpl({
       rules: this.rules,
@@ -302,44 +522,57 @@ class PositionImpl implements Position {
       kingMoveHalfMoves: nextKingMoveHalfMoves,
       endgameHalfMoves: nextEndgameHalfMoves,
       repetitionKey: nextRepetitionKey,
-      generator: this.generator,
+      materialSummary: nextMaterial,
+      generator: this.#generator,
     });
   }
 
   status(): GameStatus {
-    if (this.cachedStatus !== null) {
-      return this.cachedStatus;
+    if (this.#cachedStatus !== null) {
+      return this.#cachedStatus;
     }
 
     const drawReason = resolveDrawReason(
-      this.materialSummary,
+      this.#materialSummary,
       this.kingMoveHalfMoves,
       this.endgameHalfMoves,
       this.rules.draw,
     );
     if (drawReason !== null) {
-      this.cachedStatus = Object.freeze({
+      const rawMoves = this.#generator.generateLegalMoves(
+        this.#pieces,
+        this.turn,
+      );
+      if (rawMoves.length === 0) {
+        this.#cachedStatus = Object.freeze({
+          kind: 'win' as const,
+          winner: oppositeColor(this.turn),
+        });
+        return this.#cachedStatus;
+      }
+      this.#cachedStatus = Object.freeze({
         kind: 'draw' as const,
         reason: drawReason,
       });
-      return this.cachedStatus;
+      return this.#cachedStatus;
     }
 
     if (this.legalMoves().length === 0) {
-      this.cachedStatus = Object.freeze({
+      this.#cachedStatus = Object.freeze({
         kind: 'win' as const,
         winner: oppositeColor(this.turn),
       });
-      return this.cachedStatus;
+      return this.#cachedStatus;
     }
 
-    this.cachedStatus = Object.freeze({ kind: 'ongoing' as const });
-    return this.cachedStatus;
+    this.#cachedStatus = Object.freeze({ kind: 'ongoing' as const });
+    return this.#cachedStatus;
   }
 }
 
 export function createInitialPosition(rules: Rules): Position {
-  const geometry = getBoardGeometry(rules.boardSize);
+  const frozenRules = validateAndFreezeRules(rules);
+  const geometry = getBoardGeometry(frozenRules.boardSize);
   const pieces: (Piece | null)[] = Array.from(
     { length: geometry.squareCount },
     () => null,
@@ -358,19 +591,26 @@ export function createInitialPosition(rules: Rules): Position {
   }
 
   return new PositionImpl({
-    rules,
+    rules: frozenRules,
     pieces,
-    turn: rules.firstMover,
+    turn: frozenRules.firstMover,
     kingMoveHalfMoves: 0,
     endgameHalfMoves: 0,
   });
 }
 
 export function createCustomPosition(options: CustomPositionOptions): Position {
-  const geometry = getBoardGeometry(options.rules.boardSize);
+  const frozenRules = validateAndFreezeRules(options.rules);
+  const geometry = getBoardGeometry(frozenRules.boardSize);
+  const turn = options.turn ?? frozenRules.firstMover;
   const kingMoveHalfMoves = options.kingMoveHalfMoves ?? 0;
   const endgameHalfMoves = options.endgameHalfMoves ?? 0;
 
+  if (turn !== 'white' && turn !== 'black') {
+    throw new InvalidPositionError(
+      `Invalid turn color '${String(turn)}'; expected 'white' or 'black'`,
+    );
+  }
   if (!Number.isInteger(kingMoveHalfMoves) || kingMoveHalfMoves < 0) {
     throw new InvalidPositionError(
       `kingMoveHalfMoves must be a non-negative integer, got ${kingMoveHalfMoves}`,
@@ -411,9 +651,9 @@ export function createCustomPosition(options: CustomPositionOptions): Position {
   }
 
   return new PositionImpl({
-    rules: options.rules,
+    rules: frozenRules,
     pieces: piecesArr,
-    turn: options.turn ?? options.rules.firstMover,
+    turn,
     kingMoveHalfMoves,
     endgameHalfMoves,
   });
@@ -424,6 +664,16 @@ function validatePiecePlacement(
   sq: Square,
   piece: Piece,
 ): void {
+  if (piece.color !== 'white' && piece.color !== 'black') {
+    throw new InvalidPositionError(
+      `Invalid piece color '${String(piece.color)}' at square ${sq}`,
+    );
+  }
+  if (piece.kind !== 'man' && piece.kind !== 'king') {
+    throw new InvalidPositionError(
+      `Invalid piece kind '${String(piece.kind)}' at square ${sq}`,
+    );
+  }
   if (piece.kind === 'man' && geometry.isPromotionSquare(sq, piece.color)) {
     throw new InvalidPositionError(
       `A ${piece.color} man cannot be placed on its promotion square ${sq}`,
