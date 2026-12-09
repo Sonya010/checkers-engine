@@ -24,7 +24,7 @@ const PIECE_INDEX_BLACK_KING = 3;
 const PIECE_KIND_COUNT = 4;
 
 export const SEARCH_CLOCK_CAP = 20;
-const CLOCK_BUCKET_COUNT = SEARCH_CLOCK_CAP + 2;
+const INITIAL_CLOCK_KEY_COUNT = SEARCH_CLOCK_CAP + 1;
 
 export interface ZobristTable {
   readonly pieceKeys: readonly (readonly bigint[])[];
@@ -44,8 +44,12 @@ function pieceToIndex(piece: Piece): number {
 class ZobristTableImpl implements ZobristTable {
   readonly pieceKeys: readonly (readonly bigint[])[];
   readonly blackTurnKey: bigint;
-  private readonly kingClockKeys: readonly bigint[];
-  private readonly endgameClockKeys: readonly bigint[];
+  readonly #noKingClockKey: bigint;
+  readonly #noEndgameClockKey: bigint;
+  readonly #kingClockKeys: bigint[] = [];
+  readonly #endgameClockKeys: bigint[] = [];
+  readonly #kingClockRng: SplitMix64;
+  readonly #endgameClockRng: SplitMix64;
 
   constructor(maxSquares: number = MAX_SQUARE_COUNT) {
     const rng = new SplitMix64(0xfeedfacecafebaben);
@@ -59,17 +63,17 @@ class ZobristTableImpl implements ZobristTable {
       keys.push(Object.freeze(sqKeys));
     }
 
-    const kingKeys: bigint[] = [];
-    const endgameKeys: bigint[] = [];
-    for (let b = 0; b < CLOCK_BUCKET_COUNT; b++) {
-      kingKeys.push(rng.next());
-      endgameKeys.push(rng.next());
-    }
-
     this.pieceKeys = Object.freeze(keys);
     this.blackTurnKey = rng.next();
-    this.kingClockKeys = Object.freeze(kingKeys);
-    this.endgameClockKeys = Object.freeze(endgameKeys);
+    this.#noKingClockKey = rng.next();
+    this.#noEndgameClockKey = rng.next();
+    this.#kingClockRng = new SplitMix64(rng.next());
+    this.#endgameClockRng = new SplitMix64(rng.next());
+
+    for (let b = 0; b < INITIAL_CLOCK_KEY_COUNT; b++) {
+      this.#kingClockKeys.push(this.#kingClockRng.next());
+      this.#endgameClockKeys.push(this.#endgameClockRng.next());
+    }
   }
 
   getPieceKey(sq: Square, piece: Piece): bigint {
@@ -78,11 +82,23 @@ class ZobristTableImpl implements ZobristTable {
   }
 
   getKingClockKey(bucket: number): bigint {
-    return this.kingClockKeys[bucket];
+    if (bucket < 0) {
+      return this.#noKingClockKey;
+    }
+    while (this.#kingClockKeys.length <= bucket) {
+      this.#kingClockKeys.push(this.#kingClockRng.next());
+    }
+    return this.#kingClockKeys[bucket];
   }
 
   getEndgameClockKey(bucket: number): bigint {
-    return this.endgameClockKeys[bucket];
+    if (bucket < 0) {
+      return this.#noEndgameClockKey;
+    }
+    while (this.#endgameClockKeys.length <= bucket) {
+      this.#endgameClockKeys.push(this.#endgameClockRng.next());
+    }
+    return this.#endgameClockKeys[bucket];
   }
 }
 
@@ -108,14 +124,22 @@ export function computePositionKey(
   return key;
 }
 
-export function clockDistanceBucket(remainingHalfMoves: number | null): number {
+export function clockDistanceBucket(
+  remainingHalfMoves: number | null,
+  cap: number = SEARCH_CLOCK_CAP,
+): number {
+  if (!Number.isInteger(cap) || cap < 1) {
+    throw new RangeError(
+      `Search clock cap must be a positive integer, got ${cap}`,
+    );
+  }
   if (remainingHalfMoves === null) {
-    return SEARCH_CLOCK_CAP + 1;
+    return -1;
   }
   if (remainingHalfMoves <= 0) {
     return 0;
   }
-  return Math.min(remainingHalfMoves, SEARCH_CLOCK_CAP);
+  return Math.min(remainingHalfMoves, cap);
 }
 
 export function computeSearchKey(
@@ -123,9 +147,10 @@ export function computeSearchKey(
   kingRemainingHalfMoves: number,
   endgameRemainingHalfMoves: number | null,
   table: ZobristTable = defaultZobristTable,
+  cap: number = SEARCH_CLOCK_CAP,
 ): bigint {
-  const kingBucket = clockDistanceBucket(kingRemainingHalfMoves);
-  const endgameBucket = clockDistanceBucket(endgameRemainingHalfMoves);
+  const kingBucket = clockDistanceBucket(kingRemainingHalfMoves, cap);
+  const endgameBucket = clockDistanceBucket(endgameRemainingHalfMoves, cap);
   return (
     repetitionKey ^
     table.getKingClockKey(kingBucket) ^

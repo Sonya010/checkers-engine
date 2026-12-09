@@ -145,7 +145,14 @@ class BoardGeometryImpl implements BoardGeometry {
   }
 
   private inBounds(row: number, col: number): boolean {
-    return row >= 0 && row < this.size && col >= 0 && col < this.size;
+    return (
+      Number.isInteger(row) &&
+      Number.isInteger(col) &&
+      row >= 0 &&
+      row < this.size &&
+      col >= 0 &&
+      col < this.size
+    );
   }
 
   squareFromCoords(row: number, col: number): Square | null {
@@ -169,6 +176,11 @@ class BoardGeometryImpl implements BoardGeometry {
 const geometryCache = new Map<BoardSize, BoardGeometry>();
 
 export function getBoardGeometry(size: BoardSize): BoardGeometry {
+  if (size !== 8 && size !== 10) {
+    throw new RangeError(
+      `Unsupported board size ${String(size)}; expected 8 or 10`,
+    );
+  }
   let geo = geometryCache.get(size);
   if (!geo) {
     geo = new BoardGeometryImpl(size);

@@ -61,8 +61,13 @@ describe('Board geometry and Zobrist hashing', () => {
     expect(squareFromCoords(8, 0, 8)).toBeNull();
     expect(squareFromCoords(0, -1, 8)).toBeNull();
     expect(squareFromCoords(0, 8, 8)).toBeNull();
+    expect(squareFromCoords(0.5, 1, 8)).toBeNull();
+    expect(squareFromCoords(1, 0.5, 8)).toBeNull();
+    expect(squareFromCoords(Number.NaN, 1, 8)).toBeNull();
+    expect(squareFromCoords(1, Number.POSITIVE_INFINITY, 8)).toBeNull();
     expect(() => getSquareCoords(-1, 8)).toThrow(RangeError);
     expect(() => getSquareCoords(32, 8)).toThrow(RangeError);
+    expect(() => getSquareCoords(1.5, 8)).toThrow(RangeError);
   });
 
   it('computes accurate diagonal neighbors and rays for central squares', () => {
@@ -128,10 +133,12 @@ describe('Board geometry and Zobrist hashing', () => {
     ]);
     expect(keys.size).toBe(4);
 
-    expect(clockDistanceBucket(null)).toBe(SEARCH_CLOCK_CAP + 1);
+    expect(clockDistanceBucket(null)).toBe(-1);
     expect(clockDistanceBucket(0)).toBe(0);
     expect(clockDistanceBucket(-2)).toBe(0);
     expect(clockDistanceBucket(SEARCH_CLOCK_CAP + 10)).toBe(SEARCH_CLOCK_CAP);
+    expect(clockDistanceBucket(25, 30)).toBe(25);
+    expect(clockDistanceBucket(35, 30)).toBe(30);
 
     const searchNear = computeSearchKey(keyWhite, 1, null);
     const searchFar = computeSearchKey(keyWhite, 30, null);
