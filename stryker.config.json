@@ -16,9 +16,6 @@
   "mutate": [
     "src/rules/**/*.ts",
     "src/notation/**/*.ts",
-    "src/search/**/*.ts",
-    "!src/rules/index.ts",
-    "!src/notation/index.ts",
-    "!src/search/index.ts"
+    "src/search/**/*.ts"
   ]
 }
