@@ -1,6 +1,12 @@
-import { GameStatus, Move, Position, Rules } from '../rules/types.js';
+import {
+  CoordinateFormat,
+  GameStatus,
+  Move,
+  Position,
+  Rules,
+} from '../rules/types.js';
 
-export type CoordinateFormat = 'algebraic' | 'numeric';
+export type { CoordinateFormat };
 
 export type PdnResult = '1-0' | '0-1' | '1/2-1/2' | '*';
 

@@ -10,7 +10,7 @@ import { CoordinateFormat } from './types.js';
 export const FILE_LETTERS = 'abcdefghij';
 
 export function getCoordinateFormat(rules: Rules): CoordinateFormat {
-  return rules.id === 'ukrainian' ? 'algebraic' : 'numeric';
+  return rules.coordinateFormat;
 }
 
 export function formatSquareAlgebraic(sq: Square, boardSize: BoardSize): string {

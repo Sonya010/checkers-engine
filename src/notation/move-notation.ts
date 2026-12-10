@@ -11,6 +11,9 @@ export function getCaptureSeparator(rules: Rules): ':' | 'x' {
 }
 
 export function formatMove(move: Move, rules: Rules): string {
+  if (move.path.length === 0) {
+    throw new RangeError('Move path must contain at least one destination square');
+  }
   const allSquares = [move.from, ...move.path];
   const formattedSquares = allSquares.map((sq) => formatSquare(sq, rules));
   const separator =
@@ -18,22 +21,44 @@ export function formatMove(move: Move, rules: Rules): string {
   return formattedSquares.join(separator);
 }
 
-export function parseMove(
-  text: string,
-  position: Position,
+interface ParsedMoveSegments {
+  readonly isCapture: boolean;
+  readonly parts: readonly string[];
+}
+
+function splitAndValidateMoveText(
+  trimmed: string,
+  originalText: string,
+  rules: Rules,
   line?: number,
   column?: number,
-): Move {
-  const trimmed = text.trim();
+): ParsedMoveSegments {
   if (trimmed.length === 0) {
-    throw new ParseError('Empty move string', line, column, text);
+    throw new ParseError('Empty move string', line, column, originalText);
   }
 
-  const expectedCapSep = getCaptureSeparator(position.rules);
+  if (/\s/.test(trimmed)) {
+    throw new ParseError(
+      `Move '${trimmed}' cannot contain internal whitespace`,
+      line,
+      column,
+      originalText,
+    );
+  }
+
+  const expectedCapSep = getCaptureSeparator(rules);
+  if (/[X×]/.test(trimmed)) {
+    throw new ParseError(
+      `Capture move '${trimmed}' must use '${expectedCapSep}' separator for ${rules.id} rules`,
+      line,
+      column,
+      originalText,
+    );
+  }
+
   const hasDash = trimmed.includes('-');
   const hasColon = trimmed.includes(':');
-  const hasX = /[xX×]/.test(trimmed);
-
+  const hasX = trimmed.includes('x');
   const separatorTypesCount =
     (hasDash ? 1 : 0) + (hasColon ? 1 : 0) + (hasX ? 1 : 0);
 
@@ -42,7 +67,7 @@ export function parseMove(
       `Missing move separator ('-' or '${expectedCapSep}') in '${trimmed}'`,
       line,
       column,
-      text,
+      originalText,
     );
   }
 
@@ -51,83 +76,107 @@ export function parseMove(
       `Mixed move separators in '${trimmed}'`,
       line,
       column,
-      text,
+      originalText,
     );
   }
 
-  const isCaptureNotation = hasColon || hasX;
-  if (isCaptureNotation) {
+  const isCapture = hasColon || hasX;
+  if (isCapture) {
     if (expectedCapSep === ':' && !hasColon) {
       throw new ParseError(
-        `Capture move '${trimmed}' must use ':' separator for ${position.rules.id} rules`,
+        `Capture move '${trimmed}' must use ':' separator for ${rules.id} rules`,
         line,
         column,
-        text,
+        originalText,
       );
     }
     if (expectedCapSep === 'x' && !hasX) {
       throw new ParseError(
-        `Capture move '${trimmed}' must use 'x' separator for ${position.rules.id} rules`,
+        `Capture move '${trimmed}' must use 'x' separator for ${rules.id} rules`,
         line,
         column,
-        text,
+        originalText,
       );
     }
   }
 
-  const parts = isCaptureNotation
-    ? trimmed.split(/[:xX×]/)
-    : trimmed.split('-');
+  const separator = isCapture ? expectedCapSep : '-';
+  const parts = trimmed.split(separator);
 
   for (let i = 0; i < parts.length; i++) {
-    if (parts[i].trim().length === 0) {
+    if (parts[i].length === 0) {
       throw new ParseError(
         `Malformed move '${trimmed}' with empty square segment`,
         line,
         column,
-        text,
+        originalText,
       );
     }
   }
 
-  if (!isCaptureNotation && parts.length !== 2) {
+  if (!isCapture && parts.length !== 2) {
     throw new ParseError(
       `Quiet move '${trimmed}' must have exactly 2 squares`,
       line,
       column,
-      text,
+      originalText,
     );
   }
 
-  const squares: Square[] = parts.map((part) =>
-    parseSquare(part, position.rules, line, column),
-  );
-
-  const fromSq = squares[0];
-  const pathSquares = squares.slice(1);
-  const legalMoves = position.legalMoves();
-
-  if (!isCaptureNotation) {
-    const targetSq = pathSquares[0];
-    for (let i = 0; i < legalMoves.length; i++) {
-      const m = legalMoves[i];
-      if (
-        m.captured.length === 0 &&
-        m.from === fromSq &&
-        m.path.length === 1 &&
-        m.path[0] === targetSq
-      ) {
-        return m;
+  if (getCoordinateFormat(rules) === 'algebraic') {
+    for (let i = 0; i < parts.length; i++) {
+      if (/[A-Z]/.test(parts[i])) {
+        throw new ParseError(
+          `Invalid algebraic square coordinate '${parts[i]}'`,
+          line,
+          column,
+          originalText,
+        );
       }
     }
-    throw new ParseError(
-      `Quiet move '${trimmed}' is not legal in the current position`,
-      line,
-      column,
-      text,
-    );
   }
 
+  return { isCapture, parts };
+}
+
+function matchQuietMove(
+  fromSq: Square,
+  targetSq: Square,
+  legalMoves: readonly Move[],
+  trimmed: string,
+  originalText: string,
+  line?: number,
+  column?: number,
+): Move {
+  for (let i = 0; i < legalMoves.length; i++) {
+    const m = legalMoves[i];
+    if (
+      m.captured.length === 0 &&
+      m.from === fromSq &&
+      m.path.length === 1 &&
+      m.path[0] === targetSq
+    ) {
+      return m;
+    }
+  }
+
+  throw new ParseError(
+    `Quiet move '${trimmed}' is not legal in the current position`,
+    line,
+    column,
+    originalText,
+  );
+}
+
+function matchCaptureMove(
+  fromSq: Square,
+  pathSquares: readonly Square[],
+  legalMoves: readonly Move[],
+  trimmed: string,
+  originalText: string,
+  line?: number,
+  column?: number,
+): Move {
   const exactMatches: Move[] = [];
   for (let i = 0; i < legalMoves.length; i++) {
     const m = legalMoves[i];
@@ -148,7 +197,7 @@ export function parseMove(
       `Ambiguous capture move '${trimmed}' matches multiple legal paths`,
       line,
       column,
-      text,
+      originalText,
     );
   }
 
@@ -169,7 +218,7 @@ export function parseMove(
         `Shorthand capture '${trimmed}' is ambiguous (${endpointMatches.length} possible paths)`,
         line,
         column,
-        text,
+        originalText,
       );
     }
   }
@@ -178,7 +227,53 @@ export function parseMove(
     `Capture move '${trimmed}' is not legal in the current position`,
     line,
     column,
+    originalText,
+  );
+}
+
+export function parseMove(
+  text: string,
+  position: Position,
+  line?: number,
+  column?: number,
+): Move {
+  const trimmed = text.trim();
+  const { isCapture, parts } = splitAndValidateMoveText(
+    trimmed,
     text,
+    position.rules,
+    line,
+    column,
+  );
+
+  const squares: Square[] = parts.map((part) =>
+    parseSquare(part, position.rules, line, column),
+  );
+
+  const fromSq = squares[0];
+  const pathSquares = squares.slice(1);
+  const legalMoves = position.legalMoves();
+
+  if (!isCapture) {
+    return matchQuietMove(
+      fromSq,
+      pathSquares[0],
+      legalMoves,
+      trimmed,
+      text,
+      line,
+      column,
+    );
+  }
+
+  return matchCaptureMove(
+    fromSq,
+    pathSquares,
+    legalMoves,
+    trimmed,
+    text,
+    line,
+    column,
   );
 }
 
