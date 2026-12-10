@@ -1,4 +1,5 @@
 import { Position } from '../../src/rules/types.js';
+import { INFINITY_SCORE } from '../../src/search/config.js';
 import {
   createEvaluationWeights,
   DRAW_SCORE,
@@ -8,11 +9,9 @@ import {
 import {
   DEFAULT_QUIESCENCE_MAX_DEPTH,
   EvaluationWeights,
+  SearchCounters,
   SearchResult,
-  SearchStats,
 } from '../../src/search/types.js';
-
-const INFINITY_SCORE = 1000000;
 
 export function plainMinimaxSearch(
   position: Position,
@@ -27,7 +26,7 @@ export function plainMinimaxSearch(
   }
 
   const startTime = Date.now();
-  const stats: SearchStats = {
+  const stats: SearchCounters = {
     nodesVisited: 0,
     quiescenceNodes: 0,
     cutoffs: 0,
@@ -58,12 +57,12 @@ export function plainMinimaxSearch(
   }
 
   stats.elapsedMs = Date.now() - startTime;
-  return {
+  return Object.freeze({
     bestMove,
     score: bestScore,
     depth,
-    stats,
-  };
+    stats: Object.freeze(stats),
+  });
 }
 
 function plainQuiescence(
@@ -71,7 +70,7 @@ function plainQuiescence(
   ply: number,
   remainingDepth: number,
   weights: EvaluationWeights,
-  stats: SearchStats,
+  stats: SearchCounters,
 ): number {
   stats.nodesVisited++;
   stats.quiescenceNodes++;
@@ -119,7 +118,7 @@ function plainNegamax(
   weights: EvaluationWeights,
   useQuiescence: boolean,
   quiescenceMaxDepth: number,
-  stats: SearchStats,
+  stats: SearchCounters,
 ): number {
   const status = position.status();
   if (status.kind === 'win') {

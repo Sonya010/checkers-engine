@@ -1,6 +1,11 @@
 import { Game } from '../rules/game.js';
 import { createInitialPosition } from '../rules/position.js';
 import { GameStatus, Position, Rules } from '../rules/types.js';
+import {
+  assertNonNegativeInteger,
+  assertPositiveInteger,
+  assertSafeInteger,
+} from './config.js';
 import { RandomBot } from './random-bot.js';
 import {
   Bot,
@@ -10,19 +15,29 @@ import {
   TournamentStandings,
 } from './types.js';
 
+export const DEFAULT_MAX_PLIES_PER_GAME = 200;
 const DEFAULT_TOURNAMENT_SEED = 1;
 const DEFAULT_OPENING_RANDOM_PLIES = 4;
-const DEFAULT_MAX_PLIES_PER_GAME = 200;
+const OPENING_SEED_STRIDE = 97;
+const GAME_SEED_STRIDE = 1009;
+
+export interface PlayedBotGame {
+  readonly game: Game;
+  readonly status: GameStatus;
+  readonly plies: number;
+}
 
 export function generateOpeningPosition(
   rules: Rules,
   randomPlies: number,
   seed: number,
 ): Position {
-  const bot = new RandomBot(seed);
+  const validPlies = assertNonNegativeInteger(randomPlies, 'randomPlies');
+  const validSeed = assertSafeInteger(seed, 'seed');
+  const bot = new RandomBot(validSeed);
   let position = createInitialPosition(rules);
 
-  for (let i = 0; i < randomPlies; i++) {
+  for (let i = 0; i < validPlies; i++) {
     if (position.status().kind !== 'ongoing') {
       break;
     }
@@ -37,16 +52,17 @@ export function generateOpeningPosition(
   return position;
 }
 
-function playSingleTournamentGame(
-  opening: Position,
+export function playBotGame(
+  startingPositionOrRules: Position | Rules,
   whiteBot: Bot,
   blackBot: Bot,
-  maxPlies: number,
-): { readonly status: GameStatus; readonly plies: number } {
-  const game = new Game(opening);
+  maxPlies: number = DEFAULT_MAX_PLIES_PER_GAME,
+): PlayedBotGame {
+  const validMaxPlies = assertPositiveInteger(maxPlies, 'maxPlies');
+  const game = new Game(startingPositionOrRules);
   let plies = 0;
 
-  while (game.status().kind === 'ongoing' && plies < maxPlies) {
+  while (game.status().kind === 'ongoing' && plies < validMaxPlies) {
     const activeBot = game.position.turn === 'white' ? whiteBot : blackBot;
     const chosenMove = activeBot.chooseMove(game.position);
     game.play(chosenMove);
@@ -59,15 +75,23 @@ function playSingleTournamentGame(
       ? Object.freeze({ kind: 'draw', reason: 'max-plies-exceeded' })
       : currentStatus;
 
-  return { status: finalStatus, plies };
+  return Object.freeze({ game, status: finalStatus, plies });
 }
 
 export function runTournament(options: TournamentOptions): TournamentResult {
-  const rounds = Math.max(1, options.rounds);
-  const baseSeed = options.seed ?? DEFAULT_TOURNAMENT_SEED;
-  const openingRandomPlies =
-    options.openingRandomPlies ?? DEFAULT_OPENING_RANDOM_PLIES;
-  const maxPlies = options.maxPliesPerGame ?? DEFAULT_MAX_PLIES_PER_GAME;
+  const rounds = assertPositiveInteger(options.rounds, 'rounds');
+  const baseSeed = assertSafeInteger(
+    options.seed ?? DEFAULT_TOURNAMENT_SEED,
+    'seed',
+  );
+  const openingRandomPlies = assertNonNegativeInteger(
+    options.openingRandomPlies ?? DEFAULT_OPENING_RANDOM_PLIES,
+    'openingRandomPlies',
+  );
+  const maxPlies = assertPositiveInteger(
+    options.maxPliesPerGame ?? DEFAULT_MAX_PLIES_PER_GAME,
+    'maxPliesPerGame',
+  );
 
   const games: TournamentGameRecord[] = [];
   let winsA = 0;
@@ -78,12 +102,12 @@ export function runTournament(options: TournamentOptions): TournamentResult {
     const opening = generateOpeningPosition(
       options.rules,
       openingRandomPlies,
-      baseSeed + round * 97,
+      baseSeed + round * OPENING_SEED_STRIDE,
     );
 
-    const gameSeed = baseSeed + round * 1009;
+    const gameSeed = baseSeed + round * GAME_SEED_STRIDE;
 
-    const first = playSingleTournamentGame(
+    const first = playBotGame(
       opening,
       options.playerA.createBot(gameSeed),
       options.playerB.createBot(gameSeed + 1),
@@ -109,7 +133,7 @@ export function runTournament(options: TournamentOptions): TournamentResult {
       drawsA++;
     }
 
-    const second = playSingleTournamentGame(
+    const second = playBotGame(
       opening,
       options.playerB.createBot(gameSeed + 2),
       options.playerA.createBot(gameSeed + 3),

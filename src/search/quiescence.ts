@@ -1,9 +1,8 @@
 import { Position } from '../rules/types.js';
-import { DRAW_SCORE, evaluatePosition, WIN_SCORE } from './evaluation.js';
+import { evaluateTerminalStatus, INFINITY_SCORE } from './config.js';
+import { evaluatePosition } from './evaluation.js';
 import { orderMoves } from './move-ordering.js';
-import { EvaluationWeights, SearchStats } from './types.js';
-
-const QUIESCENCE_INFINITY = 1000000;
+import { EvaluationWeights, SearchCounters } from './types.js';
 
 export function quiescenceSearch(
   position: Position,
@@ -12,20 +11,15 @@ export function quiescenceSearch(
   beta: number,
   remainingDepth: number,
   weights: EvaluationWeights,
-  stats: SearchStats,
+  stats: SearchCounters,
   shouldAbort?: () => boolean,
 ): number {
   stats.nodesVisited++;
   stats.quiescenceNodes++;
 
   const status = position.status();
-  if (status.kind === 'win') {
-    return status.winner === position.turn
-      ? WIN_SCORE - ply
-      : -(WIN_SCORE - ply);
-  }
-  if (status.kind === 'draw') {
-    return DRAW_SCORE;
+  if (status.kind !== 'ongoing') {
+    return evaluateTerminalStatus(status, position.turn, ply);
   }
 
   const legalMoves = position.legalMoves();
@@ -37,12 +31,12 @@ export function quiescenceSearch(
   }
 
   const orderedCaptures = orderMoves(legalMoves, position);
-  let bestScore = -QUIESCENCE_INFINITY;
+  let bestScore = -INFINITY_SCORE;
   let currentAlpha = alpha;
 
   for (let i = 0; i < orderedCaptures.length; i++) {
     if (shouldAbort && shouldAbort()) {
-      return bestScore === -QUIESCENCE_INFINITY
+      return bestScore === -INFINITY_SCORE
         ? evaluatePosition(position, position.turn, weights)
         : bestScore;
     }

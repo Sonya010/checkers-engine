@@ -1,4 +1,6 @@
 import { Move, Position } from '../rules/types.js';
+import { assertSafeInteger } from './config.js';
+import { NoLegalMoveError } from './errors.js';
 import { Bot, RandomBotOptions } from './types.js';
 
 export class DeterministicPrng {
@@ -31,10 +33,12 @@ export class RandomBot implements Bot {
   readonly seed: number;
 
   constructor(seedOrOptions: number | RandomBotOptions = 1) {
-    const resolvedSeed =
+    const resolvedSeed = assertSafeInteger(
       typeof seedOrOptions === 'number'
         ? seedOrOptions
-        : (seedOrOptions.seed ?? 1);
+        : (seedOrOptions.seed ?? 1),
+      'seed',
+    );
     this.seed = resolvedSeed;
     this.rng = new DeterministicPrng(resolvedSeed);
   }
@@ -42,7 +46,9 @@ export class RandomBot implements Bot {
   chooseMove(position: Position): Move {
     const moves = position.legalMoves();
     if (moves.length === 0) {
-      throw new Error('RandomBot cannot choose a move: no legal moves available');
+      throw new NoLegalMoveError(
+        'RandomBot cannot choose a move: no legal moves available',
+      );
     }
     const index = this.rng.nextInt(moves.length);
     return moves[index];

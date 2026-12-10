@@ -1,25 +1,26 @@
-import { GameStatus, Move, Position } from '../rules/types.js';
+import { Move, Position } from '../rules/types.js';
 import {
-  createEvaluationWeights,
-  DRAW_SCORE,
-  evaluatePosition,
-  WIN_SCORE,
-} from './evaluation.js';
+  assertPositiveInteger,
+  bindBotRules,
+  computeSearchClockCap,
+  evaluateTerminalStatus,
+  INFINITY_SCORE,
+  resolveSearchConfig,
+} from './config.js';
+import { NoLegalMoveError } from './errors.js';
+import { evaluatePosition, WIN_SCORE } from './evaluation.js';
 import { orderMoves } from './move-ordering.js';
 import { quiescenceSearch } from './quiescence.js';
 import { BoundFlag, TranspositionTable } from './transposition-table.js';
 import {
   Bot,
-  DEFAULT_QUIESCENCE_MAX_DEPTH,
   DEFAULT_SEARCH_DEPTH,
-  DEFAULT_TT_MAX_ENTRIES,
   EvaluationWeights,
   MinimaxBotOptions,
+  SearchCounters,
   SearchResult,
-  SearchStats,
 } from './types.js';
 
-const INFINITY_SCORE = 1000000;
 const MATE_THRESHOLD = WIN_SCORE - 1000;
 
 export interface FixedDepthSearchConfig {
@@ -27,11 +28,21 @@ export interface FixedDepthSearchConfig {
   readonly useQuiescence: boolean;
   readonly quiescenceMaxDepth: number;
   readonly weights: EvaluationWeights;
+  readonly clockCap?: number;
 }
 
 export interface SearchAbortControl {
   aborted: boolean;
   readonly checkAbort?: () => boolean;
+}
+
+interface SearchContext {
+  readonly config: FixedDepthSearchConfig;
+  readonly clockCap: number;
+  readonly tt: TranspositionTable | null;
+  readonly stats: SearchCounters;
+  readonly control: SearchAbortControl;
+  readonly checkQuiescenceAbort?: () => boolean;
 }
 
 function toStoredScore(score: number, ply: number): number {
@@ -54,34 +65,54 @@ function fromStoredScore(score: number, ply: number): number {
   return score;
 }
 
-function evaluateTerminalStatus(
-  status: GameStatus,
-  turn: Position['turn'],
-  ply: number,
-): number {
-  if (status.kind === 'win') {
-    return status.winner === turn ? WIN_SCORE - ply : -(WIN_SCORE - ply);
-  }
-  return DRAW_SCORE;
-}
-
 export function searchFixedDepth(
   position: Position,
   targetDepth: number,
   config: FixedDepthSearchConfig,
   tt: TranspositionTable | null,
-  stats: SearchStats,
+  stats: SearchCounters,
   control: SearchAbortControl,
   preferredRootMove?: Move | null,
 ): { readonly bestMove: Move; readonly score: number } | null {
+  assertPositiveInteger(targetDepth, 'depth');
+
   const legalMoves = position.legalMoves();
   if (legalMoves.length === 0) {
-    throw new Error('Cannot search position: no legal moves available');
+    throw new NoLegalMoveError(
+      'Cannot search position: no legal moves available',
+    );
   }
 
+  const clockCap =
+    config.clockCap ??
+    computeSearchClockCap(
+      targetDepth,
+      config.useQuiescence,
+      config.quiescenceMaxDepth,
+    );
+
+  const checkAbort = control.checkAbort;
+  const ctx: SearchContext = {
+    config,
+    clockCap,
+    tt,
+    stats,
+    control,
+    checkQuiescenceAbort: checkAbort
+      ? () => {
+          if (checkAbort()) {
+            control.aborted = true;
+            return true;
+          }
+          return false;
+        }
+      : undefined,
+  };
+
+  const rootKey = position.searchKeyWithCap(clockCap);
   let ttRootMove: Move | null = preferredRootMove ?? null;
   if (tt) {
-    const ttEntry = tt.lookup(position.searchKey);
+    const ttEntry = tt.lookup(rootKey);
     if (ttEntry !== undefined) {
       stats.ttHits++;
       if (ttRootMove === null) {
@@ -113,10 +144,7 @@ export function searchFixedDepth(
       1,
       -beta,
       -alpha,
-      config,
-      tt,
-      stats,
-      control,
+      ctx,
     );
 
     if (control.aborted) {
@@ -134,7 +162,7 @@ export function searchFixedDepth(
 
   if (tt) {
     tt.store({
-      key: position.searchKey,
+      key: rootKey,
       depth: targetDepth,
       score: toStoredScore(bestScore, 0),
       flag: 'exact',
@@ -152,59 +180,48 @@ function negamaxAlphaBeta(
   ply: number,
   alpha: number,
   beta: number,
-  config: FixedDepthSearchConfig,
-  tt: TranspositionTable | null,
-  stats: SearchStats,
-  control: SearchAbortControl,
+  ctx: SearchContext,
 ): number {
-  if (control.checkAbort && control.checkAbort()) {
-    control.aborted = true;
+  if (ctx.control.checkAbort && ctx.control.checkAbort()) {
+    ctx.control.aborted = true;
     return 0;
   }
 
   const status = position.status();
   if (status.kind !== 'ongoing') {
-    stats.nodesVisited++;
+    ctx.stats.nodesVisited++;
     return evaluateTerminalStatus(status, position.turn, ply);
   }
 
   if (depth <= 0) {
-    if (config.useQuiescence) {
-      const checkAbort = control.checkAbort;
+    if (ctx.config.useQuiescence) {
       return quiescenceSearch(
         position,
         ply,
         alpha,
         beta,
-        config.quiescenceMaxDepth,
-        config.weights,
-        stats,
-        checkAbort
-          ? () => {
-              if (checkAbort()) {
-                control.aborted = true;
-                return true;
-              }
-              return false;
-            }
-          : undefined,
+        ctx.config.quiescenceMaxDepth,
+        ctx.config.weights,
+        ctx.stats,
+        ctx.checkQuiescenceAbort,
       );
     }
-    stats.nodesVisited++;
-    return evaluatePosition(position, position.turn, config.weights);
+    ctx.stats.nodesVisited++;
+    return evaluatePosition(position, position.turn, ctx.config.weights);
   }
 
-  stats.nodesVisited++;
+  ctx.stats.nodesVisited++;
 
   const alphaOrig = alpha;
   let currentAlpha = alpha;
   let currentBeta = beta;
   let ttBestMove: Move | null = null;
+  const posKey = ctx.tt ? position.searchKeyWithCap(ctx.clockCap) : 0n;
 
-  if (tt) {
-    const ttEntry = tt.lookup(position.searchKey);
+  if (ctx.tt) {
+    const ttEntry = ctx.tt.lookup(posKey);
     if (ttEntry !== undefined) {
-      stats.ttHits++;
+      ctx.stats.ttHits++;
       ttBestMove = ttEntry.bestMove;
       if (ttEntry.depth === depth) {
         const entryScore = fromStoredScore(ttEntry.score, ply);
@@ -217,7 +234,7 @@ function negamaxAlphaBeta(
           currentBeta = entryScore;
         }
         if (currentAlpha >= currentBeta) {
-          stats.cutoffs++;
+          ctx.stats.cutoffs++;
           return entryScore;
         }
       }
@@ -225,7 +242,7 @@ function negamaxAlphaBeta(
   }
 
   const legalMoves = position.legalMoves();
-  const moves = config.useMoveOrdering
+  const moves = ctx.config.useMoveOrdering
     ? orderMoves(legalMoves, position, ttBestMove)
     : legalMoves;
 
@@ -241,13 +258,10 @@ function negamaxAlphaBeta(
       ply + 1,
       -currentBeta,
       -currentAlpha,
-      config,
-      tt,
-      stats,
-      control,
+      ctx,
     );
 
-    if (control.aborted) {
+    if (ctx.control.aborted) {
       return 0;
     }
 
@@ -259,26 +273,26 @@ function negamaxAlphaBeta(
       currentAlpha = score;
     }
     if (currentAlpha >= currentBeta) {
-      stats.cutoffs++;
+      ctx.stats.cutoffs++;
       break;
     }
   }
 
-  if (tt) {
+  if (ctx.tt) {
     let flag: BoundFlag = 'exact';
     if (bestScore <= alphaOrig) {
       flag = 'upperbound';
     } else if (bestScore >= currentBeta) {
       flag = 'lowerbound';
     }
-    tt.store({
-      key: position.searchKey,
+    ctx.tt.store({
+      key: posKey,
       depth,
       score: toStoredScore(bestScore, ply),
       flag,
       bestMove,
     });
-    stats.ttStores++;
+    ctx.stats.ttStores++;
   }
 
   return bestScore;
@@ -291,31 +305,31 @@ export class MinimaxBot implements Bot {
   readonly useQuiescence: boolean;
   readonly quiescenceMaxDepth: number;
   readonly weights: EvaluationWeights;
-  private readonly tt: TranspositionTable | null;
+  readonly #tt: TranspositionTable | null;
+  #boundRules: string | null = null;
+  #activeClockCap: number;
 
   constructor(optionsOrDepth: number | MinimaxBotOptions = DEFAULT_SEARCH_DEPTH) {
-    if (typeof optionsOrDepth === 'number') {
-      this.depth = Math.max(1, optionsOrDepth);
-      this.useMoveOrdering = true;
-      this.useTranspositionTable = true;
-      this.useQuiescence = false;
-      this.quiescenceMaxDepth = DEFAULT_QUIESCENCE_MAX_DEPTH;
-      this.weights = createEvaluationWeights();
-      this.tt = new TranspositionTable(DEFAULT_TT_MAX_ENTRIES);
-    } else {
-      this.depth = Math.max(1, optionsOrDepth.depth);
-      this.useMoveOrdering = optionsOrDepth.useMoveOrdering ?? true;
-      this.useTranspositionTable = optionsOrDepth.useTranspositionTable ?? true;
-      this.useQuiescence = optionsOrDepth.useQuiescence ?? false;
-      this.quiescenceMaxDepth =
-        optionsOrDepth.quiescenceMaxDepth ?? DEFAULT_QUIESCENCE_MAX_DEPTH;
-      this.weights = createEvaluationWeights(optionsOrDepth.weights);
-      this.tt = this.useTranspositionTable
-        ? new TranspositionTable(
-            optionsOrDepth.ttMaxEntries ?? DEFAULT_TT_MAX_ENTRIES,
-          )
-        : null;
-    }
+    const rawOptions: MinimaxBotOptions =
+      typeof optionsOrDepth === 'number'
+        ? { depth: optionsOrDepth }
+        : optionsOrDepth;
+
+    this.depth = assertPositiveInteger(rawOptions.depth, 'depth');
+    const resolved = resolveSearchConfig(rawOptions);
+    this.useMoveOrdering = resolved.useMoveOrdering;
+    this.useTranspositionTable = resolved.useTranspositionTable;
+    this.useQuiescence = resolved.useQuiescence;
+    this.quiescenceMaxDepth = resolved.quiescenceMaxDepth;
+    this.weights = resolved.weights;
+    this.#activeClockCap = computeSearchClockCap(
+      this.depth,
+      this.useQuiescence,
+      this.quiescenceMaxDepth,
+    );
+    this.#tt = this.useTranspositionTable
+      ? new TranspositionTable(resolved.ttMaxEntries)
+      : null;
   }
 
   chooseMove(position: Position): Move {
@@ -323,9 +337,15 @@ export class MinimaxBot implements Bot {
   }
 
   search(position: Position, customDepth?: number): SearchResult {
-    const targetDepth = Math.max(1, customDepth ?? this.depth);
+    const targetDepth =
+      customDepth === undefined
+        ? this.depth
+        : assertPositiveInteger(customDepth, 'depth');
+
+    this.#boundRules = bindBotRules(this.#boundRules, position);
+
     const startTime = Date.now();
-    const stats: SearchStats = {
+    const stats: SearchCounters = {
       nodesVisited: 0,
       quiescenceNodes: 0,
       cutoffs: 0,
@@ -334,6 +354,16 @@ export class MinimaxBot implements Bot {
       elapsedMs: 0,
     };
     const control: SearchAbortControl = { aborted: false };
+    const neededCap = computeSearchClockCap(
+      targetDepth,
+      this.useQuiescence,
+      this.quiescenceMaxDepth,
+    );
+    if (neededCap > this.#activeClockCap) {
+      this.#tt?.clear();
+      this.#activeClockCap = neededCap;
+    }
+    const clockCap = this.#activeClockCap;
 
     const outcome = searchFixedDepth(
       position,
@@ -343,8 +373,9 @@ export class MinimaxBot implements Bot {
         useQuiescence: this.useQuiescence,
         quiescenceMaxDepth: this.quiescenceMaxDepth,
         weights: this.weights,
+        clockCap,
       },
-      this.tt,
+      this.#tt,
       stats,
       control,
     );
@@ -354,11 +385,11 @@ export class MinimaxBot implements Bot {
     }
 
     stats.elapsedMs = Date.now() - startTime;
-    return {
+    return Object.freeze({
       bestMove: outcome.bestMove,
       score: outcome.score,
       depth: targetDepth,
-      stats,
-    };
+      stats: Object.freeze(stats),
+    });
   }
 }

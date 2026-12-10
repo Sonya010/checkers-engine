@@ -1,4 +1,5 @@
 import { Move } from '../rules/types.js';
+import { assertPositiveInteger, MIN_TT_MAX_ENTRIES } from './config.js';
 import { DEFAULT_TT_MAX_ENTRIES } from './types.js';
 
 export type BoundFlag = 'exact' | 'lowerbound' | 'upperbound';
@@ -18,7 +19,8 @@ export class TranspositionTable {
   private stores = 0;
 
   constructor(maxEntries: number = DEFAULT_TT_MAX_ENTRIES) {
-    this.maxEntries = Math.max(128, maxEntries);
+    const validated = assertPositiveInteger(maxEntries, 'ttMaxEntries');
+    this.maxEntries = Math.max(MIN_TT_MAX_ENTRIES, validated);
   }
 
   get size(): number {

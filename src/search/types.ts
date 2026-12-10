@@ -25,13 +25,17 @@ export interface EvaluationWeights {
 }
 
 export interface SearchStats {
-  nodesVisited: number;
-  quiescenceNodes: number;
-  cutoffs: number;
-  ttHits: number;
-  ttStores: number;
-  elapsedMs: number;
+  readonly nodesVisited: number;
+  readonly quiescenceNodes: number;
+  readonly cutoffs: number;
+  readonly ttHits: number;
+  readonly ttStores: number;
+  readonly elapsedMs: number;
 }
+
+export type SearchCounters = {
+  -readonly [K in keyof SearchStats]: SearchStats[K];
+};
 
 /**
  * `score` is evaluated from the perspective of `position.turn`; `depth` is the completed search depth in half-moves.
@@ -43,8 +47,7 @@ export interface SearchResult {
   readonly stats: SearchStats;
 }
 
-export interface MinimaxBotOptions {
-  readonly depth: number;
+export interface SearchCommonOptions {
   readonly useMoveOrdering?: boolean;
   readonly useTranspositionTable?: boolean;
   readonly useQuiescence?: boolean;
@@ -53,18 +56,16 @@ export interface MinimaxBotOptions {
   readonly weights?: Partial<EvaluationWeights>;
 }
 
+export interface MinimaxBotOptions extends SearchCommonOptions {
+  readonly depth: number;
+}
+
 /**
  * `timeMs` limits total search duration; `clock` may be injected for deterministic testing.
  */
-export interface IterativeBotOptions {
+export interface IterativeBotOptions extends SearchCommonOptions {
   readonly timeMs: number;
   readonly maxDepth?: number;
-  readonly useMoveOrdering?: boolean;
-  readonly useTranspositionTable?: boolean;
-  readonly useQuiescence?: boolean;
-  readonly quiescenceMaxDepth?: number;
-  readonly ttMaxEntries?: number;
-  readonly weights?: Partial<EvaluationWeights>;
   readonly clock?: () => number;
 }
 
