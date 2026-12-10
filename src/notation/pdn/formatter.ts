@@ -3,6 +3,8 @@ import { GameStatus } from '../../rules/types.js';
 import { ParseError } from '../errors.js';
 import { formatMove } from '../move-notation.js';
 import { PdnGame, PdnMoveEntry, PdnResult } from '../types.js';
+import { MOVE_SYNTAX_REGEX, parsePdn } from './parser.js';
+import { isPdnResult } from './tokenizer.js';
 
 const STANDARD_HEADER_ORDER: readonly string[] = Object.freeze([
   'Event',
@@ -63,10 +65,30 @@ export function formatPdn(game: PdnGame): string {
     lines.push('');
   }
 
+  if (!isPdnResult(game.result)) {
+    throw new ParseError(`Invalid PDN result token '${String(game.result)}'`);
+  }
+
   const moveTokens: string[] = [];
 
   for (let i = 0; i < game.moves.length; i++) {
     const entry = game.moves[i];
+    if (
+      entry.moveNumber !== undefined &&
+      (!Number.isInteger(entry.moveNumber) || entry.moveNumber < 1)
+    ) {
+      throw new ParseError(
+        `Invalid PDN move number '${String(entry.moveNumber)}'`,
+      );
+    }
+    if (
+      entry.text.length === 0 ||
+      /\s/.test(entry.text) ||
+      isPdnResult(entry.text) ||
+      !MOVE_SYNTAX_REGEX.test(entry.text)
+    ) {
+      throw new ParseError(`Invalid PDN move text '${entry.text}'`);
+    }
     if (i % 2 === 0) {
       const moveNum = entry.moveNumber ?? Math.floor(i / 2) + 1;
       moveTokens.push(`${moveNum}.`);
@@ -90,7 +112,23 @@ export function formatPdn(game: PdnGame): string {
     lines.push(moveLine);
   }
 
-  return lines.join('\n').trim() + '\n';
+  const output = lines.join('\n').trim() + '\n';
+  const reparsed = parsePdn(output);
+  if (
+    reparsed.result !== game.result ||
+    reparsed.moves.length !== game.moves.length
+  ) {
+    throw new ParseError('Formatted PDN failed round-trip verification');
+  }
+  for (let i = 0; i < game.moves.length; i++) {
+    if (reparsed.moves[i].text !== game.moves[i].text) {
+      throw new ParseError(
+        `Formatted PDN move '${game.moves[i].text}' failed round-trip verification`,
+      );
+    }
+  }
+
+  return output;
 }
 
 function wrapTokensToLines(

@@ -64,7 +64,7 @@ export function isPdnResult(value: string): value is PdnResult {
 
 export function tokenizePdn(input: string): PdnToken[] {
   const tokens: PdnToken[] = [];
-  let pos = 0;
+  let pos = input.startsWith('\uFEFF') ? 1 : 0;
   let line = 1;
   let column = 1;
   const len = input.length;
@@ -316,6 +316,16 @@ export function tokenizePdn(input: string): PdnToken[] {
           }
         }
         break;
+      }
+
+      default: {
+        const exhaustiveCheck: never = kind;
+        throw new ParseError(
+          `Unexpected character class '${String(exhaustiveCheck)}' in PDN`,
+          line,
+          column,
+          input,
+        );
       }
     }
   }

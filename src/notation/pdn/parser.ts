@@ -16,8 +16,8 @@ import {
 } from '../types.js';
 import { isPdnResult, PdnToken, tokenizePdn } from './tokenizer.js';
 
-const MOVE_SYNTAX_REGEX =
-  /^([a-jA-J](?:10|[1-9])|\d+)(?:[-:xX×]([a-jA-J](?:10|[1-9])|\d+))+$/;
+export const MOVE_SYNTAX_REGEX =
+  /^([a-j](?:10|[1-9])|\d+)(?:[-:x]([a-j](?:10|[1-9])|\d+))+$/;
 
 export function parsePdn(text: string): PdnGame {
   const tokens = tokenizePdn(text);
@@ -87,7 +87,12 @@ export function parsePdn(text: string): PdnGame {
     }
 
     idx++;
-    headers[tagNameTok.value] = tagValueTok.value;
+    Object.defineProperty(headers, tagNameTok.value, {
+      value: tagValueTok.value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
 
   const moveEntries: PdnMoveEntry[] = [];
@@ -257,6 +262,15 @@ export function replayPdn(
 
   for (let i = 0; i < pdn.moves.length; i++) {
     const entry = pdn.moves[i];
+    const currentStatus = game.status();
+    if (currentStatus.kind !== 'ongoing') {
+      throw new ParseError(
+        `Move '${entry.text}' appears after game already ended (${currentStatus.kind})`,
+        entry.line,
+        entry.column,
+        typeof pdnOrText === 'string' ? pdnOrText : entry.text,
+      );
+    }
     const move = parseMove(entry.text, game.position, entry.line, entry.column);
     const formatted = formatMove(move, rules);
     game.play(move);
