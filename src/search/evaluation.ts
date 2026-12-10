@@ -22,6 +22,16 @@ export const DEFAULT_EVALUATION_WEIGHTS: EvaluationWeights = Object.freeze({
   tempoBonus: 3,
 });
 
+function validateWeight(value: number | undefined, fallback: number, name: string): number {
+  if (value === undefined) {
+    return fallback;
+  }
+  if (!Number.isFinite(value)) {
+    throw new RangeError(`weights.${name} must be a finite number, got ${value}`);
+  }
+  return value;
+}
+
 export function createEvaluationWeights(
   overrides?: Partial<EvaluationWeights>,
 ): EvaluationWeights {
@@ -29,25 +39,56 @@ export function createEvaluationWeights(
     return DEFAULT_EVALUATION_WEIGHTS;
   }
   return Object.freeze({
-    manValue: overrides.manValue ?? DEFAULT_EVALUATION_WEIGHTS.manValue,
-    kingValue: overrides.kingValue ?? DEFAULT_EVALUATION_WEIGHTS.kingValue,
-    advancementWeight:
-      overrides.advancementWeight ??
+    manValue: validateWeight(
+      overrides.manValue,
+      DEFAULT_EVALUATION_WEIGHTS.manValue,
+      'manValue',
+    ),
+    kingValue: validateWeight(
+      overrides.kingValue,
+      DEFAULT_EVALUATION_WEIGHTS.kingValue,
+      'kingValue',
+    ),
+    advancementWeight: validateWeight(
+      overrides.advancementWeight,
       DEFAULT_EVALUATION_WEIGHTS.advancementWeight,
-    centerWeight:
-      overrides.centerWeight ?? DEFAULT_EVALUATION_WEIGHTS.centerWeight,
-    backRankWeight:
-      overrides.backRankWeight ?? DEFAULT_EVALUATION_WEIGHTS.backRankWeight,
-    edgePenalty:
-      overrides.edgePenalty ?? DEFAULT_EVALUATION_WEIGHTS.edgePenalty,
-    mainDiagonalKingBonus:
-      overrides.mainDiagonalKingBonus ??
+      'advancementWeight',
+    ),
+    centerWeight: validateWeight(
+      overrides.centerWeight,
+      DEFAULT_EVALUATION_WEIGHTS.centerWeight,
+      'centerWeight',
+    ),
+    backRankWeight: validateWeight(
+      overrides.backRankWeight,
+      DEFAULT_EVALUATION_WEIGHTS.backRankWeight,
+      'backRankWeight',
+    ),
+    edgePenalty: validateWeight(
+      overrides.edgePenalty,
+      DEFAULT_EVALUATION_WEIGHTS.edgePenalty,
+      'edgePenalty',
+    ),
+    mainDiagonalKingBonus: validateWeight(
+      overrides.mainDiagonalKingBonus,
       DEFAULT_EVALUATION_WEIGHTS.mainDiagonalKingBonus,
-    mobilityWeight:
-      overrides.mobilityWeight ?? DEFAULT_EVALUATION_WEIGHTS.mobilityWeight,
-    supportWeight:
-      overrides.supportWeight ?? DEFAULT_EVALUATION_WEIGHTS.supportWeight,
-    tempoBonus: overrides.tempoBonus ?? DEFAULT_EVALUATION_WEIGHTS.tempoBonus,
+      'mainDiagonalKingBonus',
+    ),
+    mobilityWeight: validateWeight(
+      overrides.mobilityWeight,
+      DEFAULT_EVALUATION_WEIGHTS.mobilityWeight,
+      'mobilityWeight',
+    ),
+    supportWeight: validateWeight(
+      overrides.supportWeight,
+      DEFAULT_EVALUATION_WEIGHTS.supportWeight,
+      'supportWeight',
+    ),
+    tempoBonus: validateWeight(
+      overrides.tempoBonus,
+      DEFAULT_EVALUATION_WEIGHTS.tempoBonus,
+      'tempoBonus',
+    ),
   });
 }
 
