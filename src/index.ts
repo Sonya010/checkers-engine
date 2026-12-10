@@ -2,6 +2,7 @@ export type {
   BoardSize,
   CaptureChoice,
   Color,
+  CoordinateFormat,
   Direction,
   DrawReason,
   DrawRules,
@@ -45,7 +46,6 @@ export {
 } from './rules/variants/index.js';
 
 export type {
-  CoordinateFormat,
   PdnGame,
   PdnMoveEntry,
   PdnResult,
@@ -80,6 +80,7 @@ export type {
   IterativeBotOptions,
   MinimaxBotOptions,
   RandomBotOptions,
+  SearchCommonOptions,
   SearchResult,
   SearchStats,
   TournamentGameRecord,
@@ -88,6 +89,7 @@ export type {
   TournamentResult,
   TournamentStandings,
 } from './search/types.js';
+export { NoLegalMoveError } from './search/errors.js';
 export {
   createEvaluationWeights,
   DEFAULT_EVALUATION_WEIGHTS,
@@ -95,12 +97,13 @@ export {
   evaluatePosition,
   WIN_SCORE,
 } from './search/evaluation.js';
-export type { BoundFlag, TranspositionEntry } from './search/transposition-table.js';
-export { TranspositionTable } from './search/transposition-table.js';
 export { RandomBot } from './search/random-bot.js';
 export { MinimaxBot } from './search/minimax-bot.js';
 export { IterativeBot } from './search/iterative-bot.js';
+export type { PlayedBotGame } from './search/tournament.js';
 export {
+  DEFAULT_MAX_PLIES_PER_GAME,
   generateOpeningPosition,
+  playBotGame,
   runTournament,
 } from './search/tournament.js';

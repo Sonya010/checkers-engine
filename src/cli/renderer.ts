@@ -1,7 +1,17 @@
 import { FILE_LETTERS } from '../notation/coordinates.js';
 import { formatMove } from '../notation/move-notation.js';
 import { squareFromCoords } from '../rules/board.js';
-import { Piece, Position } from '../rules/types.js';
+import { GameStatus, Piece, Position } from '../rules/types.js';
+
+export function formatStatusText(status: GameStatus): string {
+  if (status.kind === 'win') {
+    return `${status.winner} wins`;
+  }
+  if (status.kind === 'draw') {
+    return `draw (${status.reason})`;
+  }
+  return 'ongoing';
+}
 
 export function formatPieceSymbol(piece: Piece | null): string {
   if (piece === null) {
@@ -15,7 +25,7 @@ export function formatPieceSymbol(piece: Piece | null): string {
 
 export function renderBoard(position: Position): string {
   const size = position.rules.boardSize;
-  const showNumbers = position.rules.id !== 'ukrainian';
+  const showNumbers = position.rules.coordinateFormat === 'numeric';
   const squaresPerRow = size / 2;
   const lines: string[] = [];
 
@@ -66,10 +76,8 @@ export function renderPositionSummary(position: Position): string {
     infoLines.push(
       `Legal moves (${formattedMoves.length}): ${formattedMoves.join(', ')}`,
     );
-  } else if (status.kind === 'win') {
-    infoLines.push(`Game Over: ${status.winner} wins!`);
   } else {
-    infoLines.push(`Game Over: Draw (${status.reason})`);
+    infoLines.push(`Game Over: ${formatStatusText(status)}`);
   }
 
   return infoLines.join('\n');

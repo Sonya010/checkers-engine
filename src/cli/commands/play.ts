@@ -4,7 +4,7 @@ import { Game } from '../../rules/game.js';
 import { Rules } from '../../rules/types.js';
 import { Bot } from '../../search/types.js';
 import { renderPositionSummary } from '../renderer.js';
-import { createBotFromSpec } from './botmatch.js';
+import { BLACK_BOT_SEED_OFFSET, createBotFromSpec } from './botmatch.js';
 
 export interface PlaySessionOptions {
   readonly rules: Rules;
@@ -26,7 +26,7 @@ export async function runPlaySession(
   const blackBot: Bot | null =
     options.blackSpec.toLowerCase() === 'human'
       ? null
-      : createBotFromSpec(options.blackSpec, seed + 1000);
+      : createBotFromSpec(options.blackSpec, seed + BLACK_BOT_SEED_OFFSET);
 
   const input = options.input ?? process.stdin;
   const output = options.output ?? process.stdout;

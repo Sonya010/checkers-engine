@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import { replayPdn } from '../../notation/pdn/parser.js';
 import { GameStatus, Position, Rules } from '../../rules/types.js';
-import { renderBoard } from '../renderer.js';
+import { formatStatusText, renderBoard } from '../renderer.js';
 
 export interface ReplayStep {
   readonly plyIndex: number;
@@ -36,13 +36,7 @@ export function replayFromPdnText(
   logLines.push(renderBoard(replayed.finalPosition));
 
   const finalStatus = replayed.finalStatus;
-  if (finalStatus.kind === 'win') {
-    logLines.push(`Final status: ${finalStatus.winner} wins`);
-  } else if (finalStatus.kind === 'draw') {
-    logLines.push(`Final status: draw (${finalStatus.reason})`);
-  } else {
-    logLines.push('Final status: ongoing');
-  }
+  logLines.push(`Final status: ${formatStatusText(finalStatus)}`);
 
   return {
     rules: replayed.rules,

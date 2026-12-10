@@ -2,13 +2,19 @@ import { formatMove } from '../../notation/move-notation.js';
 import { formatGameAsPdn } from '../../notation/pdn/formatter.js';
 import { Game } from '../../rules/game.js';
 import { GameStatus, Rules } from '../../rules/types.js';
+import { assertSafeInteger } from '../../search/config.js';
 import { IterativeBot } from '../../search/iterative-bot.js';
 import { MinimaxBot } from '../../search/minimax-bot.js';
 import { RandomBot } from '../../search/random-bot.js';
+import {
+  DEFAULT_MAX_PLIES_PER_GAME,
+  playBotGame,
+} from '../../search/tournament.js';
 import { Bot, DEFAULT_SEARCH_DEPTH } from '../../search/types.js';
 
-const MAX_CLI_SEARCH_DEPTH = 10;
-const DEFAULT_ITERATIVE_TIME_MS = 200;
+export const MAX_CLI_SEARCH_DEPTH = 10;
+export const DEFAULT_ITERATIVE_TIME_MS = 200;
+export const BLACK_BOT_SEED_OFFSET = 1000;
 
 export interface BotMatchOptions {
   readonly rules: Rules;
@@ -21,37 +27,82 @@ export interface BotMatchOptions {
 export interface BotMatchResult {
   readonly game: Game;
   readonly status: GameStatus;
-  readonly moveList: string[];
+  readonly moveList: readonly string[];
   readonly pdn: string;
 }
 
+function parseStrictPositiveInt(
+  raw: string,
+  label: string,
+  spec: string,
+): number {
+  if (!/^\d+$/.test(raw)) {
+    throw new RangeError(`Invalid ${label} '${raw}' in bot specification '${spec}'`);
+  }
+  const value = Number.parseInt(raw, 10);
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new RangeError(
+      `${label} must be a positive integer, got '${raw}' in '${spec}'`,
+    );
+  }
+  return value;
+}
+
+function parseStrictSignedInt(
+  raw: string,
+  label: string,
+  spec: string,
+): number {
+  if (!/^-?\d+$/.test(raw)) {
+    throw new RangeError(`Invalid ${label} '${raw}' in bot specification '${spec}'`);
+  }
+  const value = Number.parseInt(raw, 10);
+  if (!Number.isSafeInteger(value)) {
+    throw new RangeError(
+      `${label} must be a safe integer, got '${raw}' in '${spec}'`,
+    );
+  }
+  return value;
+}
+
 export function createBotFromSpec(spec: string, seed: number = 1): Bot {
+  const validDefaultSeed = assertSafeInteger(seed, 'seed');
   const normalized = spec.trim().toLowerCase();
-  if (normalized === 'random' || normalized.startsWith('random:')) {
-    const parts = normalized.split(':');
-    const customSeed = parts[1] ? Number.parseInt(parts[1], 10) : seed;
-    return new RandomBot(Number.isNaN(customSeed) ? seed : customSeed);
+  const parts = normalized.split(':');
+
+  if (parts.length > 2) {
+    throw new RangeError(`Invalid bot specification '${spec}'`);
   }
 
-  if (normalized === 'minimax' || normalized.startsWith('minimax:')) {
-    const parts = normalized.split(':');
-    const parsedDepth = parts[1]
-      ? Number.parseInt(parts[1], 10)
-      : DEFAULT_SEARCH_DEPTH;
-    const depth = Number.isNaN(parsedDepth)
-      ? DEFAULT_SEARCH_DEPTH
-      : Math.min(MAX_CLI_SEARCH_DEPTH, Math.max(1, parsedDepth));
+  const kind = parts[0];
+  const rawParam = parts[1];
+
+  if (kind === 'random') {
+    if (rawParam === undefined) {
+      return new RandomBot(validDefaultSeed);
+    }
+    const customSeed = parseStrictSignedInt(rawParam, 'random seed', spec);
+    return new RandomBot(customSeed);
+  }
+
+  if (kind === 'minimax') {
+    if (rawParam === undefined) {
+      return new MinimaxBot({ depth: DEFAULT_SEARCH_DEPTH });
+    }
+    const depth = parseStrictPositiveInt(rawParam, 'minimax depth', spec);
+    if (depth > MAX_CLI_SEARCH_DEPTH) {
+      throw new RangeError(
+        `Minimax depth must be between 1 and ${MAX_CLI_SEARCH_DEPTH}, got ${depth}`,
+      );
+    }
     return new MinimaxBot({ depth });
   }
 
-  if (normalized === 'iterative' || normalized.startsWith('iterative:')) {
-    const parts = normalized.split(':');
-    const parsedTime = parts[1]
-      ? Number.parseInt(parts[1], 10)
-      : DEFAULT_ITERATIVE_TIME_MS;
-    const timeMs = Number.isNaN(parsedTime)
-      ? DEFAULT_ITERATIVE_TIME_MS
-      : Math.max(10, parsedTime);
+  if (kind === 'iterative') {
+    if (rawParam === undefined) {
+      return new IterativeBot({ timeMs: DEFAULT_ITERATIVE_TIME_MS });
+    }
+    const timeMs = parseStrictPositiveInt(rawParam, 'iterative timeMs', spec);
     return new IterativeBot({ timeMs });
   }
 
@@ -59,47 +110,34 @@ export function createBotFromSpec(spec: string, seed: number = 1): Bot {
 }
 
 export function runBotMatch(options: BotMatchOptions): BotMatchResult {
-  const seed = options.seed ?? 1;
-  const maxPlies = options.maxPlies ?? 300;
+  const seed = assertSafeInteger(options.seed ?? 1, 'seed');
+  const maxPlies = options.maxPlies ?? DEFAULT_MAX_PLIES_PER_GAME;
   const whiteBot = createBotFromSpec(options.whiteSpec, seed);
-  const blackBot = createBotFromSpec(options.blackSpec, seed + 1000);
+  const blackBot = createBotFromSpec(
+    options.blackSpec,
+    seed + BLACK_BOT_SEED_OFFSET,
+  );
 
-  const game = new Game(options.rules);
-  const moveList: string[] = [];
-  let plies = 0;
-
-  while (game.status().kind === 'ongoing' && plies < maxPlies) {
-    const activeBot = game.position.turn === 'white' ? whiteBot : blackBot;
-    const chosenMove = activeBot.chooseMove(game.position);
-    const formatted = formatMove(chosenMove, options.rules);
-    game.play(chosenMove);
-    moveList.push(formatted);
-    plies++;
-  }
-
-  let finalStatus = game.status();
-  if (finalStatus.kind === 'ongoing' && plies >= maxPlies) {
-    finalStatus = Object.freeze({
-      kind: 'draw',
-      reason: 'max-plies-exceeded',
-    });
-  }
+  const played = playBotGame(options.rules, whiteBot, blackBot, maxPlies);
+  const moveList = Object.freeze(
+    played.game.moves.map((move) => formatMove(move, options.rules)),
+  );
 
   const pdn = formatGameAsPdn(
-    game,
+    played.game,
     {
       Event: 'Bot Match',
       White: options.whiteSpec,
       Black: options.blackSpec,
       Rules: options.rules.id,
     },
-    finalStatus,
+    played.status,
   );
 
-  return {
-    game,
-    status: finalStatus,
+  return Object.freeze({
+    game: played.game,
+    status: played.status,
     moveList,
     pdn,
-  };
+  });
 }

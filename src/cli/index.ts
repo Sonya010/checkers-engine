@@ -3,9 +3,17 @@ import { DEFAULT_SEARCH_DEPTH } from '../search/types.js';
 import { runBotMatch } from './commands/botmatch.js';
 import { runPlaySession } from './commands/play.js';
 import { replayFromFile } from './commands/replay.js';
-import { renderBoard } from './renderer.js';
+import { formatStatusText, renderBoard } from './renderer.js';
 
 const DEFAULT_BOT_SPEC = `minimax:${DEFAULT_SEARCH_DEPTH}`;
+
+export const CLI_USAGE_TEXT =
+  [
+    'Usage:',
+    '  play --rules <ukrainian|english|international> --white <human|random|minimax:N|iterative:MS> --black <human|random|minimax:N|iterative:MS>',
+    '  botmatch --rules <ukrainian|english|international> --white <bot> --black <bot> --seed <N>',
+    '  replay <pdn-file> [--rules <ukrainian|english|international>]',
+  ].join('\n') + '\n';
 
 export interface ParsedCliArgs {
   readonly command: string;
@@ -15,55 +23,112 @@ export interface ParsedCliArgs {
   readonly black: string;
   readonly seed: number;
   readonly filePath?: string;
+  readonly error?: string;
 }
 
 export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   const command = argv[0] ?? 'help';
   let rulesId = 'ukrainian';
   let explicitRulesId: string | undefined;
-  let white = 'human';
+  let white = command === 'botmatch' ? DEFAULT_BOT_SPEC : 'human';
   let black = DEFAULT_BOT_SPEC;
+  let explicitWhite = false;
+  let explicitBlack = false;
   let seed = 1;
   let filePath: string | undefined;
+  let error: string | undefined;
+
+  const setError = (message: string): void => {
+    if (error === undefined) {
+      error = message;
+    }
+  };
 
   let i = 1;
   while (i < argv.length) {
     const arg = argv[i];
-    if (arg === '--rules' && i + 1 < argv.length) {
+    if (arg === '--rules') {
+      if (i + 1 >= argv.length) {
+        setError("Missing value for '--rules'");
+        i++;
+        continue;
+      }
       rulesId = argv[i + 1];
       explicitRulesId = argv[i + 1];
       i += 2;
       continue;
     }
-    if (arg === '--white' && i + 1 < argv.length) {
+    if (arg === '--white') {
+      if (i + 1 >= argv.length) {
+        setError("Missing value for '--white'");
+        i++;
+        continue;
+      }
       white = argv[i + 1];
+      explicitWhite = true;
       i += 2;
       continue;
     }
-    if (arg === '--black' && i + 1 < argv.length) {
+    if (arg === '--black') {
+      if (i + 1 >= argv.length) {
+        setError("Missing value for '--black'");
+        i++;
+        continue;
+      }
       black = argv[i + 1];
+      explicitBlack = true;
       i += 2;
       continue;
     }
-    if (arg === '--seed' && i + 1 < argv.length) {
-      const parsed = Number.parseInt(argv[i + 1], 10);
-      if (!Number.isNaN(parsed)) {
-        seed = parsed;
+    if (arg === '--seed') {
+      if (i + 1 >= argv.length) {
+        setError("Missing value for '--seed'");
+        i++;
+        continue;
+      }
+      const rawSeed = argv[i + 1];
+      if (!/^-?\d+$/.test(rawSeed)) {
+        setError(`Invalid value '${rawSeed}' for '--seed': expected an integer`);
+      } else {
+        const parsedSeed = Number.parseInt(rawSeed, 10);
+        if (!Number.isSafeInteger(parsedSeed)) {
+          setError(
+            `Invalid value '${rawSeed}' for '--seed': expected a safe integer`,
+          );
+        } else {
+          seed = parsedSeed;
+        }
       }
       i += 2;
       continue;
     }
-    if (!arg.startsWith('--') && filePath === undefined) {
+    if (arg.startsWith('--')) {
+      setError(`Unknown option '${arg}'`);
+      i++;
+      continue;
+    }
+    if (filePath === undefined) {
       filePath = arg;
+    } else {
+      setError(`Unexpected argument '${arg}'`);
     }
     i++;
   }
 
-  if (command === 'botmatch' && white === 'human') {
-    white = DEFAULT_BOT_SPEC;
+  if (command === 'botmatch') {
+    if (explicitWhite && white.trim().toLowerCase() === 'human') {
+      setError(
+        "Option '--white human' is not supported in botmatch; specify a bot",
+      );
+    }
+    if (explicitBlack && black.trim().toLowerCase() === 'human') {
+      setError(
+        "Option '--black human' is not supported in botmatch; specify a bot",
+      );
+    }
   }
 
-  return {
+  return Object.freeze({
     command,
     rulesId,
     explicitRulesId,
@@ -71,7 +136,8 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     black,
     seed,
     filePath,
-  };
+    error,
+  });
 }
 
 export async function runCli(argv: readonly string[]): Promise<number> {
@@ -79,15 +145,17 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     const parsed = parseCliArgs(argv);
 
     if (parsed.command === 'help' || parsed.command === '--help') {
-      process.stdout.write(
-        [
-          'Usage:',
-          '  play --rules <ukrainian|english|international> --white <human|random|minimax:N|iterative:MS> --black <human|random|minimax:N|iterative:MS>',
-          '  botmatch --rules <ukrainian|english|international> --white <bot> --black <bot> --seed <N>',
-          '  replay <pdn-file> [--rules <ukrainian|english|international>]',
-        ].join('\n') + '\n',
-      );
+      if (parsed.error !== undefined) {
+        process.stderr.write(`Error: ${parsed.error}\n`);
+        return 1;
+      }
+      process.stdout.write(CLI_USAGE_TEXT);
       return 0;
+    }
+
+    if (parsed.error !== undefined) {
+      process.stderr.write(`Error: ${parsed.error}\n`);
+      return 1;
     }
 
     if (parsed.command === 'botmatch') {
@@ -99,13 +167,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
         seed: parsed.seed,
       });
 
-      const statusText =
-        result.status.kind === 'win'
-          ? `${result.status.winner} wins`
-          : result.status.kind === 'draw'
-            ? `draw (${result.status.reason})`
-            : 'ongoing';
-
+      const statusText = formatStatusText(result.status);
       process.stdout.write(renderBoard(result.game.position) + '\n');
       process.stdout.write(
         `Moves played: ${result.moveList.length}\nStatus: ${statusText}\n\n${result.pdn}`,
@@ -121,9 +183,18 @@ export async function runCli(argv: readonly string[]): Promise<number> {
       const overrideRules = parsed.explicitRulesId
         ? getRulesById(parsed.explicitRulesId)
         : undefined;
-      const result = replayFromFile(parsed.filePath, overrideRules);
-      process.stdout.write(result.summaryText + '\n');
-      return 0;
+      try {
+        const result = replayFromFile(parsed.filePath, overrideRules);
+        process.stdout.write(result.summaryText + '\n');
+        return 0;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const suffix = parsed.explicitRulesId
+          ? ` (using --rules ${parsed.explicitRulesId})`
+          : '';
+        process.stderr.write(`Error: ${msg}${suffix}\n`);
+        return 1;
+      }
     }
 
     if (parsed.command === 'play') {

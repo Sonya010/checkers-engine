@@ -4,6 +4,8 @@ import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
+import { CLI_USAGE_TEXT } from '../../src/cli/index.js';
+
 const ROOT_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '../..',
@@ -23,13 +25,10 @@ function runCliProcess(args: readonly string[], stdinText?: string) {
 }
 
 describe('E2E CLI invoked as a separate child process', () => {
-  it('prints usage and exits 0 on help command', () => {
+  it('prints exact usage text and exits 0 on help command', () => {
     const res = runCliProcess(['help']);
     expect(res.status).toBe(0);
-    expect(res.stdout).toContain('Usage:');
-    expect(res.stdout).toContain('play --rules');
-    expect(res.stdout).toContain('botmatch --rules');
-    expect(res.stdout).toContain('replay <pdn-file>');
+    expect(res.stdout).toBe(CLI_USAGE_TEXT);
   });
 
   it('replays Ukrainian, English, and International fixture PDN files and exits 0', () => {
@@ -104,5 +103,18 @@ describe('E2E CLI invoked as a separate child process', () => {
     expect(res.stdout).toContain('Bot (black) plays:');
     expect(res.stdout).toContain('Invalid move:');
     expect(res.stdout).toContain('Exiting game.');
+  });
+
+  it.each<[string, string[], RegExp]>([
+    ['botmatch with human player', ['botmatch', '--white', 'human'], /'--white human' is not supported in botmatch/],
+    ['botmatch with missing --rules value', ['botmatch', '--rules'], /Missing value for '--rules'/],
+    ['botmatch with malformed minimax depth', ['botmatch', '--white', 'minimax:3abc'], /Invalid minimax depth '3abc'/],
+    ['botmatch with zero minimax depth', ['botmatch', '--white', 'minimax:0'], /minimax depth must be a positive integer/],
+    ['botmatch with malformed --seed', ['botmatch', '--seed', '12abc'], /Invalid value '12abc' for '--seed'/],
+    ['replay Ukrainian file with --rules english override', ['replay', 'tests/fixtures/ukrainian-win.pdn', '--rules', 'english'], /\(using --rules english\)/],
+  ])('exits 1 with descriptive stderr error on invalid CLI invocation (%s)', (_label, args, pattern) => {
+    const res = runCliProcess(args);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toMatch(pattern);
   });
 });

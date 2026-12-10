@@ -5,15 +5,16 @@ import { ALL_DIRECTIONS, BLACK_FORWARD_DIRS, WHITE_FORWARD_DIRS } from '../../sr
 const EXPECTED_RUNTIME_EXPORTS = [
   'BoardBuilder',
   'DEFAULT_EVALUATION_WEIGHTS',
+  'DEFAULT_MAX_PLIES_PER_GAME',
   'DRAW_SCORE',
   'Game',
   'IllegalMoveError',
   'InvalidPositionError',
   'IterativeBot',
   'MinimaxBot',
+  'NoLegalMoveError',
   'ParseError',
   'RandomBot',
-  'TranspositionTable',
   'UnknownVariantError',
   'WIN_SCORE',
   'createCustomPosition',
@@ -40,6 +41,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   'parseSquare',
   'parseSquareAlgebraic',
   'parseSquareNumeric',
+  'playBotGame',
   'replayPdn',
   'resolveRulesFromPdn',
   'runTournament',
@@ -54,6 +56,7 @@ describe('Public API exports and immutability contracts', () => {
     expect(actualExports).not.toContain('PositionImpl');
     expect(actualExports).not.toContain('MoveGenerator');
     expect(actualExports).not.toContain('defaultZobristTable');
+    expect(actualExports).not.toContain('TranspositionTable');
   });
 
   it('freezes direction tables and returned position/game structures against external mutation', () => {
