@@ -5,11 +5,13 @@ import { movesEqual } from '../../src/rules/move-generator.js';
 import { createCustomPosition } from '../../src/rules/position.js';
 import { Piece, Square } from '../../src/rules/types.js';
 import { computePositionKey } from '../../src/rules/zobrist.js';
+import { internationalRules } from '../../src/rules/variants/index.js';
 import {
   ALL_VARIANTS,
   arbitraryKingRichPosition,
   arbitraryPlayoutIndices,
   playRandomPlayout,
+  playRandomPlayoutFrom,
   rulesArbitrary,
 } from '../helpers/generators.js';
 import { rotateMove180, rotatePosition180 } from '../helpers/symmetry.js';
@@ -110,7 +112,7 @@ describe('Rules property-based invariants (fast-check, fixed seeds)', () => {
     );
   });
 
-  it('maintains exact material, empty captured squares, path length, and crowning after apply (PP2)', () => {
+  it('maintains exact material, empty captured squares, path length, and crowning after apply', () => {
     for (const rules of ALL_VARIANTS) {
       fc.assert(
         fc.property(arbitraryPlayoutIndices(100), (indices) => {
@@ -203,6 +205,43 @@ describe('Rules property-based invariants (fast-check, fixed seeds)', () => {
         }
       }),
       { numRuns: 150, seed: 1006 },
+    );
+  });
+
+  it('maintains incremental key and capture invariants on near-limit clock playouts and crowded 10x10 king endgames', () => {
+    fc.assert(
+      fc.property(
+        arbitraryKingRichPosition(rulesArbitrary, 2, 7, true),
+        arbitraryPlayoutIndices(20),
+        (startPos, indices) => {
+          const positions = playRandomPlayoutFrom(startPos, indices);
+          const squares = getBoardSquares(startPos.rules.boardSize);
+          for (const pos of positions) {
+            const pieces: (Piece | null)[] = squares.map((sq) =>
+              pos.pieceAt(sq),
+            );
+            expect(pos.repetitionKey).toBe(computePositionKey(pieces, pos.turn));
+            for (const move of pos.legalMoves()) {
+              expect(new Set(move.captured).size).toBe(move.captured.length);
+            }
+          }
+        },
+      ),
+      { numRuns: 60, seed: 1007 },
+    );
+
+    fc.assert(
+      fc.property(
+        arbitraryKingRichPosition(fc.constant(internationalRules), 14, 24),
+        (pos) => {
+          const moves = pos.legalMoves();
+          if (moves.length > 0 && moves[0].captured.length > 0) {
+            const maxCap = Math.max(...moves.map((m) => m.captured.length));
+            expect(moves.every((m) => m.captured.length === maxCap)).toBe(true);
+          }
+        },
+      ),
+      { numRuns: 80, seed: 1008 },
     );
   });
 });

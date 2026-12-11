@@ -12,7 +12,7 @@ import {
   naiveGenerateLegalMoves,
 } from '../helpers/naive-generator.js';
 
-describe('Differential testing: fast MoveGenerator vs independent 2D naive generator (PP1)', () => {
+describe('Differential testing: fast MoveGenerator vs independent 2D naive generator', () => {
   it('matches the naive 2D generator on crowded king-rich positions across all three variants', () => {
     fc.assert(
       fc.property(

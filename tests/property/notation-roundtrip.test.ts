@@ -13,7 +13,7 @@ import {
   rulesArbitrary,
 } from '../helpers/generators.js';
 
-describe('Notation and PDN round-trip properties (PP3)', () => {
+describe('Notation and PDN round-trip properties', () => {
   it('round-trips every legal move through formatMove and parseMove across all three variants', () => {
     fc.assert(
       fc.property(arbitraryKingRichPosition(rulesArbitrary, 2, 18), (pos) => {

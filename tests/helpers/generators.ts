@@ -82,12 +82,12 @@ export function arbitraryKingRichPosition(
   });
 }
 
-export function playRandomPlayout(
-  rules: Rules,
+export function playRandomPlayoutFrom(
+  startPosition: Position,
   indices: readonly number[],
 ): Position[] {
   const positions: Position[] = [];
-  let pos = createInitialPosition(rules);
+  let pos = startPosition;
   positions.push(pos);
 
   for (let i = 0; i < indices.length; i++) {
@@ -101,6 +101,13 @@ export function playRandomPlayout(
   }
 
   return positions;
+}
+
+export function playRandomPlayout(
+  rules: Rules,
+  indices: readonly number[],
+): Position[] {
+  return playRandomPlayoutFrom(createInitialPosition(rules), indices);
 }
 
 export function arbitraryPlayoutIndices(
