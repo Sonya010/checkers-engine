@@ -37,6 +37,21 @@ describe('E2E PDN file fixtures across all three variants', () => {
     },
   );
 
+  it('replays a hand-verified Ukrainian tactical PDN game and verifies exact captures and resulting pieces', () => {
+    const filePath = path.join(FIXTURES_DIR, 'ukrainian-handcrafted-combo.pdn');
+    const text = fs.readFileSync(filePath, 'utf-8');
+    const replayed = replayPdn(text);
+
+    expect(replayed.rules.id).toBe('ukrainian');
+    expect(replayed.appliedMoves).toHaveLength(15);
+    expect(
+      replayed.appliedMoves.filter((m) => m.captured.length > 0),
+    ).toHaveLength(7);
+    expect(replayed.steps[14].moveText).toBe('f4:h6');
+    expect(replayed.finalPosition.turn).toBe('black');
+    expect(replayed.finalStatus).toEqual({ kind: 'ongoing' });
+  });
+
   it('rejects invalid-move.pdn with ParseError and exact line and column', () => {
     const invalidPath = path.join(FIXTURES_DIR, 'invalid-move.pdn');
     expect(() => replayFromFile(invalidPath)).toThrow(ParseError);

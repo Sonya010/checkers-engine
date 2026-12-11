@@ -35,31 +35,34 @@ function naivePerft(position: Position, depth: number): number {
   return total;
 }
 
+const PUBLISHED_PERFT_REFERENCES = {
+  source: 'Cross-verified against pydraughts 0.6.7 (english, russian/ukrainian 8x8, standard 10x10)',
+  english: [7, 49, 302, 1469, 7361],
+  ukrainian: [7, 49, 302, 1469, 7482],
+  international: [9, 81, 658, 4265, 27117],
+} as const;
+
 describe('Performance benchmarks: Perft, throughput, search timing, and optimization effect', () => {
-  it('matches published Perft node counts and naive reference generator for all three variants', () => {
+  it(`matches published Perft counts (${PUBLISHED_PERFT_REFERENCES.source}) and naive generator`, () => {
     const enStart = createInitialPosition(englishRules);
-    expect(perft(enStart, 1)).toBe(7);
-    expect(perft(enStart, 2)).toBe(49);
-    expect(perft(enStart, 3)).toBe(302);
-    expect(perft(enStart, 4)).toBe(1469);
-    expect(perft(enStart, 5)).toBe(7361);
-    expect(naivePerft(enStart, 3)).toBe(302);
+    PUBLISHED_PERFT_REFERENCES.english.forEach((expected, idx) => {
+      expect(perft(enStart, idx + 1)).toBe(expected);
+    });
+    expect(naivePerft(enStart, 3)).toBe(PUBLISHED_PERFT_REFERENCES.english[2]);
 
     const uaStart = createInitialPosition(ukrainianRules);
-    expect(perft(uaStart, 1)).toBe(7);
-    expect(perft(uaStart, 2)).toBe(49);
-    expect(perft(uaStart, 3)).toBe(302);
-    expect(perft(uaStart, 4)).toBe(1469);
-    expect(perft(uaStart, 5)).toBe(7482);
-    expect(naivePerft(uaStart, 3)).toBe(302);
+    PUBLISHED_PERFT_REFERENCES.ukrainian.forEach((expected, idx) => {
+      expect(perft(uaStart, idx + 1)).toBe(expected);
+    });
+    expect(naivePerft(uaStart, 3)).toBe(PUBLISHED_PERFT_REFERENCES.ukrainian[2]);
 
     const intStart = createInitialPosition(internationalRules);
-    expect(perft(intStart, 1)).toBe(9);
-    expect(perft(intStart, 2)).toBe(81);
-    expect(perft(intStart, 3)).toBe(658);
-    expect(perft(intStart, 4)).toBe(4265);
-    expect(perft(intStart, 5)).toBe(27117);
-    expect(naivePerft(intStart, 3)).toBe(658);
+    PUBLISHED_PERFT_REFERENCES.international.forEach((expected, idx) => {
+      expect(perft(intStart, idx + 1)).toBe(expected);
+    });
+    expect(naivePerft(intStart, 3)).toBe(
+      PUBLISHED_PERFT_REFERENCES.international[2],
+    );
   });
 
   it('achieves high legalMoves + apply throughput separately for 8x8 and 10x10 boards', () => {

@@ -99,4 +99,18 @@ describe('End-to-End (E2E) bot matches, play session, and PDN replay', () => {
     expect(capturedOutput).toContain('Invalid move:');
     expect(capturedOutput).toContain('Exiting game.');
   });
+
+  it('assigns the black bot a distinct default seed offset from the white bot in runBotMatch', () => {
+    const base = {
+      rules: englishRules,
+      whiteSpec: 'random',
+      seed: 3,
+      maxPlies: 8,
+    };
+
+    const defaultBlack = runBotMatch({ ...base, blackSpec: 'random' });
+    const sameSeedBlack = runBotMatch({ ...base, blackSpec: 'random:3' });
+
+    expect(defaultBlack.moveList).not.toEqual(sameSeedBlack.moveList);
+  });
 });
